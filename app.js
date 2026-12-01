@@ -48,6 +48,7 @@ async function init() {
     tab(allowed[0]);
 }
 async function loadAll() {
+    TH.clear();
     designs = (await sb.from('designs').select('*').eq('active', true).order('id')).data || [];
     fonts = (await sb.from('fonts').select('*').order('name')).data || [];
     if (me.role === 'admin') {
@@ -90,7 +91,8 @@ function renderRows() {
     const keys = ['n', 'c', 's', 'sc'];
     $('rows').innerHTML = heads() +
         rows.map((r, i) => '<tr>' + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:'${j ? f2 : f1}'" oninput="rows[${i}].${k}=this.value">`).join('') +
-            `<td><select onchange="rows[${i}].d=+this.value">${dOpts(r.d)}</select><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
+            `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
+    paintPickers($('rows'));
 }
 function addRow() {
     const l = rows[rows.length - 1] || {};
@@ -138,31 +140,30 @@ function fit(root) {
         }
     });
 }
-function gen() {
-    const [pw, ph] = paperSize('paper', 'ori');
-    const m = +$('mg').value, g = +$('gp').value, fp = $('fp').checked;
+function buildSheet(box, o) {
+    o = o || {};
+    const [pw, ph] = o.paper || paperSize('paper', 'ori');
+    const m = +$('mg').value, g = +$('gp').value, fp = o.fp ?? $('fp').checked;
     const w = fp ? pw - 2 * m : +$('sw').value, h = fp ? ph - 2 * m : +$('sh').value;
     const cols = Math.floor((pw - 2 * m + g) / (w + g)), rw = Math.floor((ph - 2 * m + g) / (h + g));
     if (cols < 1 || rw < 1) {
         alert('Sticker bigger than paper');
-        return;
+        return null;
     }
     const per = cols * rw, items = [];
-    rows.forEach(r => {
-        const L = [r.n, r.c, r.s, r.sc].filter(x => x.trim());
-        if (L.length)
-            for (let i = 0; i < (r.q || 1); i++)
-                items.push({ L, d: r.d });
-    });
-    const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
-    let st = document.getElementById('pgst');
-    if (!st) {
-        st = document.createElement('style');
-        st.id = 'pgst';
-        document.head.appendChild(st);
+    if (o.sample) {
+        for (let i = 0; i < per; i++)
+            items.push({ L: SAMPLE, d: o.design });
     }
-    st.textContent = `@page{size:${pw}mm ${ph}mm;margin:0}`;
-    const box = $('pages');
+    else
+        rows.forEach(r => {
+            const L = [r.n, r.c, r.s, r.sc].filter(x => x.trim());
+            if (L.length)
+                for (let i = 0; i < (r.q || 1); i++)
+                    items.push({ L, d: o.design ?? r.d });
+        });
+    const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
+    const f1 = $('f1').value, f2 = $('f2').value, s1 = o.s1 ?? +$('s1').value, s2 = o.s2 ?? +$('s2').value;
     box.innerHTML = '';
     let pg;
     items.forEach(({ L, d }, i) => {
@@ -173,13 +174,31 @@ function gen() {
             box.appendChild(pg);
         }
         const k = i % per;
-        const s = sticker(designs.find(x => x.id === d)?.config, L, w, h, $('f1').value, $('f2').value, +$('s1').value, +$('s2').value);
+        const cfg = designs.find(x => x.id === d)?.config;
+        const s = sticker(cfg, L, w, h, f1, f2, s1, s2);
+        s._cfg = cfg || {};
         s.style.left = (ox + (k % cols) * (w + g)) + 'mm';
         s.style.top = (oy + Math.floor(k / cols) * (h + g)) + 'mm';
         pg.appendChild(s);
     });
     fit(box);
-    $('info').textContent = `${items.length} stickers · ${cols}×${rw} per page · ${box.children.length} page(s)`;
+    return { pw, ph, cols, rw, count: items.length, pages: box.children.length };
+}
+function pageStyle(pw, ph) {
+    let st = document.getElementById('pgst');
+    if (!st) {
+        st = document.createElement('style');
+        st.id = 'pgst';
+        document.head.appendChild(st);
+    }
+    st.textContent = `@page{size:${pw}mm ${ph}mm;margin:0}`;
+}
+function gen() {
+    const r = buildSheet($('pages'));
+    if (!r)
+        return;
+    pageStyle(r.pw, r.ph);
+    $('info').textContent = `${r.count} stickers · ${r.cols}×${r.rw} per page · ${r.pages} page(s)`;
 }
 /* ---------- designs (admin) ---------- */
 $('im').onchange = (e) => {
@@ -209,7 +228,7 @@ const dcfg = () => ({
 function prevD() {
     const p = $('dprev');
     p.innerHTML = '';
-    const s = sticker(dcfg(), ['සේභා විජයසිංහ', '6 ශ්‍රේණිය A', 'සිංහල', 'හේනේගම මධ්‍ය මහා විද්‍යාලය'], 90, 45, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
+    const s = sticker(dcfg(), SAMPLE, 90, 45, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
     s.style.position = 'relative';
     p.appendChild(s);
     fit(p);
@@ -233,13 +252,16 @@ async function saveD() {
     await loadAll();
 }
 function renderLists() {
+    const adm = me.role === 'admin';
     $('dlist').innerHTML = designs.filter(listMatch).map(d => {
-        const own = d.owner === me.id, adm = me.role === 'admin';
-        return `<div style="padding:3px 0">${d.name} <small>(${PRODUCTS[d.product || 'name_sticker'] || d.product} · ${d.is_public ? 'Public' : 'Personal'}${adm ? ' · ' + (ownerMap[d.owner || ''] || '—') : ''})</small> ` +
-            (adm ? `<button onclick="togPub(${d.id},${!d.is_public})">${d.is_public ? 'Make personal' : 'Make public'}</button> ` : '') +
-            (adm || (own && !d.is_public) ? `<button onclick="editD(${d.id})">Edit</button> ` : '') +
-            (adm || own ? `<button onclick="delD(${d.id})">Delete</button>` : '') + '</div>';
+        const own = d.owner === me.id;
+        return `<div class="dcard"><span class="tslot" data-id="${d.id}"></span><div class="dnm"><b>${esc(d.name)}</b><small><span>${PRODUCTS[d.product || 'name_sticker'] || d.product}</span> · <span>${d.is_public ? 'Public' : 'Personal'}</span>${adm ? ' · ' + esc(ownerMap[d.owner || ''] || '—') : ''}</small></div><div class="dbt">` +
+            `<button class="p" onclick="designPdf(${d.id})">PDF</button>` +
+            (adm ? `<button onclick="togPub(${d.id},${!d.is_public})">${d.is_public ? 'Make personal' : 'Make public'}</button>` : '') +
+            (adm || (own && !d.is_public) ? `<button onclick="editD(${d.id})">Edit</button>` : '') +
+            (adm || own ? `<button onclick="delD(${d.id})">Delete</button>` : '') + '</div></div>';
     }).join('') || 'None';
+    $('dlist').querySelectorAll('.tslot').forEach(s => s.replaceWith(thumbOf(+s.dataset.id, 200)));
     if (me.role === 'admin')
         $('flist').innerHTML = fonts.map(f => `<div style="font-family:'${f.name}';font-size:18px">${f.name} <small>(${f.kind})</small> <button onclick="delF(${f.id})">Delete</button></div>`).join('');
 }
@@ -304,6 +326,8 @@ function curDesigns() {
 function fillDesigns() {
     $('dsel').innerHTML = '<option value="-1">Plain border</option>' +
         curDesigns().map(d => `<option value="${d.id}">${dlabel(d)}</option>`).join('');
+    $('dselb').dataset.d = $('dsel').value;
+    paintPickers($('dselb').parentNode);
 }
 function setMode(m) {
     mode = m;
@@ -370,21 +394,13 @@ function shapeEl(r, ff, pt) {
     }
     return el;
 }
-function genShapes() {
-    const [pw, ph] = paperSize('spaper', 'sori');
+function buildShapes(box, paper) {
+    const [pw, ph] = paper || paperSize('spaper', 'sori');
     const m = +$('smg').value, g = +$('sgp').value, ff = $('sf').value, pt = +$('sfs').value;
     const items = [];
     shapeRows.forEach(r => { for (let i = 0; i < (r.q || 0); i++)
         items.push(r); });
     items.sort((a, b) => b.h - a.h || b.w - a.w);
-    let st = document.getElementById('pgst');
-    if (!st) {
-        st = document.createElement('style');
-        st.id = 'pgst';
-        document.head.appendChild(st);
-    }
-    st.textContent = `@page{size:${pw}mm ${ph}mm;margin:0}`;
-    const box = $('spages');
     box.innerHTML = '';
     const newPage = () => { const p = document.createElement('div'); p.className = 'page'; p.style.cssText = `width:${pw}mm;height:${ph}mm`; box.appendChild(p); return p; };
     let pg = newPage(), x = m, y = m, rowH = 0, tooBig = 0;
@@ -410,7 +426,12 @@ function genShapes() {
         rowH = Math.max(rowH, r.h);
     });
     fit(box);
-    $('sinfo').textContent = `${items.length} shapes · ${box.children.length} page(s)` + (tooBig ? ` · ${tooBig} larger than the page!` : '');
+    return { pw, ph, count: items.length, pages: box.children.length, tooBig };
+}
+function genShapes() {
+    const r = buildShapes($('spages'));
+    pageStyle(r.pw, r.ph);
+    $('sinfo').textContent = `${r.count} shapes · ${r.pages} page(s)` + (r.tooBig ? ` · ${r.tooBig} larger than the page!` : '');
 }
 /* ---------- per-row designs & visibility ---------- */
 function dlabel(d) { return d.name + (d.is_public === false ? ' (personal)' : ''); }
@@ -421,7 +442,7 @@ function dOpts(sel) {
     return '<option value="-1">Plain border</option>' +
         list.map(d => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${dlabel(d)}</option>`).join('');
 }
-function applyAll() { rows.forEach(r => r.d = +$('dsel').value); renderRows(); }
+function applyAll() { rows.forEach(r => r.d = +$('dsel').value); $('dselb').dataset.d = $('dsel').value; renderRows(); paintPickers($('dselb').parentNode); }
 async function togPub(id, pub) {
     const { error } = await sb.from('designs').update({ is_public: pub }).eq('id', id);
     if (error)
@@ -489,4 +510,339 @@ function resetD() {
     $('savebtn').textContent = 'Save design';
     $('cancelbtn').classList.add('hide');
     $('dprev').innerHTML = '';
+}
+
+/* ================= thumbnails & design picker ================= */
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MM = 96 / 25.4;
+const SAMPLE = ['සේභා විජයසිංහ', '6 ශ්‍රේණිය A', 'සිංහල', 'හේනේගම මධ්‍ය මහා විද්‍යාලය'];
+const TH = new Map();
+let tstage = null;
+function thumbEl(cfg, key, tw) {
+    tw = tw || 132;
+    let src = TH.get(key);
+    if (!src) {
+        if (!tstage) {
+            tstage = document.createElement('div');
+            tstage.id = 'thumbstage';
+            document.body.appendChild(tstage);
+        }
+        const s = sticker(cfg || null, SAMPLE, 90, 45, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
+        s.style.left = '0';
+        s.style.top = '0';
+        tstage.appendChild(s);
+        fit(tstage);
+        tstage.removeChild(s);
+        src = s;
+        TH.set(key, s);
+    }
+    const wrap = document.createElement('span');
+    wrap.className = 'thumb';
+    wrap.style.width = tw + 'px';
+    wrap.style.height = (tw / 2) + 'px';
+    const c = src.cloneNode(true);
+    c.style.transformOrigin = '0 0';
+    c.style.transform = `scale(${tw / (90 * MM)})`;
+    wrap.appendChild(c);
+    return wrap;
+}
+function thumbOf(id, tw) {
+    const d = designs.find(x => x.id === id);
+    return thumbEl(d ? d.config : null, d ? 'd' + d.id : 'plain', tw);
+}
+function pkName(id) { const d = designs.find(x => x.id === id); return d ? dlabel(d) : 'Plain border'; }
+function paintPickers(root) {
+    (root || document).querySelectorAll('.dpk').forEach(b => {
+        const id = +b.dataset.d;
+        b.innerHTML = '';
+        b.appendChild(thumbOf(id, 84));
+        const s = document.createElement('span');
+        s.textContent = pkName(id);
+        b.appendChild(s);
+    });
+}
+let pkTarget = null;
+function closePick() { $('dpop').classList.add('hide'); pkTarget = null; }
+function openPick(btn) {
+    const pop = $('dpop');
+    if (pkTarget === btn) { closePick(); return; }
+    pkTarget = btn;
+    const cur = +btn.dataset.d;
+    let list = curDesigns();
+    const cd = designs.find(x => x.id === cur);
+    if (cd && !list.includes(cd) && (cd.product || 'name_sticker') === mode)
+        list = list.concat(cd);
+    pop.innerHTML = '';
+    [{ id: -1, name: 'Plain border' }, ...list.map(d => ({ id: d.id, name: dlabel(d) }))].forEach(it => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'dpi' + (it.id === cur ? ' on' : '');
+        b.appendChild(thumbEl(it.id === -1 ? null : designs.find(x => x.id === it.id).config, it.id === -1 ? 'plain' : 'd' + it.id, 150));
+        const s = document.createElement('span');
+        s.textContent = it.name;
+        b.appendChild(s);
+        b.onclick = () => pickDesign(it.id);
+        pop.appendChild(b);
+    });
+    pop.classList.remove('hide');
+    const r = btn.getBoundingClientRect();
+    pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+    let top = r.bottom + 4;
+    if (top + pop.offsetHeight > innerHeight - 8)
+        top = Math.max(8, r.top - pop.offsetHeight - 4);
+    pop.style.top = top + 'px';
+}
+function pickDesign(id) {
+    const b = pkTarget;
+    closePick();
+    if (!b)
+        return;
+    if (b.id === 'dselb') {
+        $('dsel').value = String(id);
+        applyAll();
+    }
+    else {
+        rows[+b.dataset.i].d = id;
+        b.dataset.d = id;
+        paintPickers(b.parentNode);
+    }
+}
+document.addEventListener('click', e => { if (pkTarget && !e.target.closest('#dpop') && !e.target.closest('.dpk'))
+    closePick(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape')
+    closePick(); });
+addEventListener('scroll', e => { if (pkTarget && !$('dpop').contains(e.target))
+    closePick(); }, true);
+addEventListener('resize', closePick);
+/* ================= PDF export (no external libraries) ================= */
+const TT = (en, si) => document.body.classList.contains('si') ? si : en;
+function toast(msg, keep) {
+    let t = $('toast');
+    if (!t) {
+        t = document.createElement('div');
+        t.id = 'toast';
+        t.setAttribute('role', 'status');
+        t.setAttribute('data-x', '');
+        document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.classList.add('on');
+    clearTimeout(toast.h);
+    if (!keep)
+        toast.h = setTimeout(() => t.classList.remove('on'), 2800);
+}
+function rrect(ctx, x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    if (r <= 0) {
+        ctx.rect(x, y, w, h);
+        return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+}
+function drawLn(ctx, ln, P, k) {
+    const txt = ln.textContent;
+    if (!txt)
+        return;
+    const r = ln.getBoundingClientRect(), cs = getComputedStyle(ln);
+    const x = (r.left - P.left) * k, y = (r.top - P.top) * k, w = r.width * k, h = r.height * k;
+    const fs = parseFloat(cs.fontSize) * k;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.font = `${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+    ctx.fillStyle = cs.color || '#000';
+    ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText(txt);
+    const asc = m.fontBoundingBoxAscent ?? fs * .8, desc = m.fontBoundingBoxDescent ?? fs * .2;
+    const ctr = cs.textAlign === 'center';
+    ctx.textAlign = ctr ? 'center' : 'left';
+    ctx.fillText(txt, ctr ? x + w / 2 : x, y + (h - (asc + desc)) / 2 + asc);
+    ctx.restore();
+}
+function drawBorder(ctx, x, y, w, h, br, bw, style, col) {
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineCap = 'butt';
+    const line = (inset, lw, dash) => {
+        ctx.lineWidth = lw;
+        ctx.setLineDash(dash || []);
+        rrect(ctx, x + inset, y + inset, w - 2 * inset, h - 2 * inset, br - inset);
+        ctx.stroke();
+    };
+    if (style === 'double') {
+        const t = bw / 3;
+        line(t / 2, t);
+        line(bw - t / 2, t);
+    }
+    else if (style === 'dashed')
+        line(bw / 2, bw, [bw * 3, bw * 1.5]);
+    else if (style === 'dotted') {
+        ctx.lineCap = 'round';
+        line(bw / 2, bw, [0.01, bw * 2]);
+    }
+    else
+        line(bw / 2, bw);
+    ctx.restore();
+}
+function drawShape(ctx, el, P, k) {
+    const svg = el.querySelector('svg'), e = svg.firstElementChild;
+    const r = svg.getBoundingClientRect();
+    const x = (r.left - P.left) * k, y = (r.top - P.top) * k, w = r.width * k, h = r.height * k;
+    const g = n => +e.getAttribute(n) || 0, tag = e.tagName.toLowerCase();
+    let p = new Path2D();
+    if (tag === 'rect') {
+        const rx = g('rx');
+        if (rx && p.roundRect)
+            p.roundRect(g('x'), g('y'), g('width'), g('height'), [{ x: rx, y: rx }]);
+        else
+            p.rect(g('x'), g('y'), g('width'), g('height'));
+    }
+    else if (tag === 'ellipse')
+        p.ellipse(g('cx'), g('cy'), g('rx'), g('ry'), 0, 0, Math.PI * 2);
+    else if (tag === 'polygon')
+        e.getAttribute('points').trim().split(/\s+/).map(s => s.split(',').map(Number)).forEach((q, i) => i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1])), p.closePath();
+    else if (tag === 'path')
+        p = new Path2D(e.getAttribute('d'));
+    const q = new Path2D();
+    q.addPath(p, new DOMMatrix([w / 100, 0, 0, h / 100, x, y]));
+    ctx.fillStyle = svg.getAttribute('fill');
+    ctx.fill(q);
+    ctx.strokeStyle = svg.getAttribute('stroke');
+    ctx.lineWidth = 1.5 * k;
+    ctx.lineJoin = 'miter';
+    ctx.stroke(q);
+    el.querySelectorAll('.ln').forEach(l => drawLn(ctx, l, P, k));
+}
+function drawStk(ctx, el, P, k) {
+    if (el.classList.contains('shp')) {
+        drawShape(ctx, el, P, k);
+        return;
+    }
+    const c = el._cfg || {}, r = el.getBoundingClientRect();
+    const x = (r.left - P.left) * k, y = (r.top - P.top) * k, w = r.width * k, h = r.height * k;
+    const bw = (c.bw ?? 0.4) * MM * k, br = (c.br || 0) * MM * k;
+    ctx.save();
+    rrect(ctx, x, y, w, h, br);
+    ctx.clip();
+    const cx = x + w / 2, cy = y + h / 2, hf = (w + h) * 0.70710678 / 2 * 0.70710678;
+    const gr = ctx.createLinearGradient(cx - hf, cy - hf, cx + hf, cy + hf);
+    gr.addColorStop(0, c.b1 || '#fff');
+    gr.addColorStop(1, c.b2 || '#fff');
+    ctx.fillStyle = gr;
+    ctx.fillRect(x, y, w, h);
+    const im = el.querySelector(':scope > img');
+    if (im && im.naturalWidth) {
+        const ir = im.getBoundingClientRect();
+        ctx.drawImage(im, (ir.left - P.left) * k, (ir.top - P.top) * k, ir.width * k, ir.height * k);
+    }
+    el.querySelectorAll('.ln').forEach(l => drawLn(ctx, l, P, k));
+    ctx.restore();
+    if (bw > 0)
+        drawBorder(ctx, x, y, w, h, br, bw, c.bs || 'solid', c.bc || '#000');
+}
+async function pageToJpeg(pg, pw, ph, dpi) {
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(pw / 25.4 * dpi);
+    cv.height = Math.round(ph / 25.4 * dpi);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    const P = pg.getBoundingClientRect(), k = cv.width / P.width;
+    pg.querySelectorAll(':scope > .stk').forEach(el => drawStk(ctx, el, P, k));
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+    return { data: new Uint8Array(await blob.arrayBuffer()), w: cv.width, h: cv.height };
+}
+function makePdf(imgs, pw, ph) {
+    const enc = new TextEncoder(), parts = [], off = [];
+    let len = 0;
+    const put = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+    const W = (pw * 72 / 25.4).toFixed(2), H = (ph * 72 / 25.4).toFixed(2), n = imgs.length;
+    put('%PDF-1.4\n');
+    const obj = (id, body) => { off[id] = len; put(`${id} 0 obj\n${body}\nendobj\n`); };
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, `<< /Type /Pages /Kids [${imgs.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] /Count ${n} >>`);
+    imgs.forEach((im, i) => {
+        const p = 3 + 3 * i, c = p + 1, x = p + 2, cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+        obj(p, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${x} 0 R >> >> /Contents ${c} 0 R >>`);
+        obj(c, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
+        off[x] = len;
+        put(`${x} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n`);
+        put(im.data);
+        put('\nendstream\nendobj\n');
+    });
+    const total = 2 + 3 * n, xr = len;
+    let xs = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= total; i++)
+        xs += String(off[i]).padStart(10, '0') + ' 00000 n \n';
+    put(xs + `trailer\n<< /Size ${total + 1} /Root 1 0 R >>\nstartxref\n${xr}\n%%EOF\n`);
+    return new Blob(parts, { type: 'application/pdf' });
+}
+function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+async function exportPdf(build, name) {
+    const st = document.createElement('div');
+    st.id = 'pdfstage';
+    document.body.appendChild(st);
+    try {
+        toast(TT('Preparing PDF…', 'PDF සකස් කරමින්…'), true);
+        let r = build(st);
+        if (!r || !r.count) {
+            toast(TT('Nothing to export', 'ලබාගැනීමට කිසිවක් නැත'));
+            return;
+        }
+        await document.fonts.ready;   /* 2nd pass so text fitting uses the loaded fonts */
+        r = build(st);
+        await Promise.all([...st.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => { }) : 0));
+        await document.fonts.ready;
+        const dpi = Math.min(250, 5000 / (Math.max(r.pw, r.ph) / 25.4)), pages = [...st.children], out = [];
+        for (let i = 0; i < pages.length; i++) {
+            toast(TT(`PDF page ${i + 1} / ${pages.length}`, `PDF පිටුව ${i + 1} / ${pages.length}`), true);
+            out.push(await pageToJpeg(pages[i], r.pw, r.ph, dpi));
+            await new Promise(res => setTimeout(res));
+        }
+        download(makePdf(out, r.pw, r.ph), name);
+        toast(TT('PDF saved ✓', 'PDF සුරකින ලදී ✓'));
+    }
+    catch (e) {
+        console.error(e);
+        toast(TT('PDF failed: ', 'PDF අසාර්ථකයි: ') + e.message);
+    }
+    finally {
+        st.remove();
+    }
+}
+const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
+function savePdf() {
+    const paper = paperSize('paper', 'ori');
+    exportPdf(st => buildSheet(st, { paper }), `${mode}-${stamp()}.pdf`);
+}
+function savePdfShapes() {
+    const paper = paperSize('spaper', 'sori');
+    exportPdf(st => buildShapes(st, paper), `shapes-${stamp()}.pdf`);
+}
+function designPdf(id) {
+    const d = designs.find(x => x.id === id);
+    if (!d)
+        return;
+    const prod = d.product || 'name_sticker', cover = prod === 'cover', same = prod === mode;
+    const hasText = rows.some(r => [r.n, r.c, r.s, r.sc].some(x => String(x).trim()));
+    const o = {
+        paper: paperSize('paper', 'ori'), design: id, sample: !hasText,
+        fp: cover ? true : same ? $('fp').checked : false,
+        s1: same ? +$('s1').value : cover ? 36 : 20, s2: same ? +$('s2').value : cover ? 22 : 14,
+    };
+    exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`);
 }
