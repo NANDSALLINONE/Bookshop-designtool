@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 let me;
 let designs = [];
 let fonts = [];
-let rows = [{ n: '', c: '', s: '', sc: '', q: 10, d: -1 }];
+let rows = [{ n: '', c: '', s: '', sc: '', q: 1, d: -1 }];
 let ownerMap = {};
 let img = null;
 const PRODUCTS = { name_sticker: 'Name Stickers', cover: 'Cover Pages', shapes: 'Shapes Print' };
@@ -38,7 +38,7 @@ async function init() {
     $('app').classList.remove('hide');
     const allowed = me.role === 'admin' ? Object.keys(PRODUCTS) : (me.products?.length ? me.products : ['name_sticker']);
     const tabs = [...allowed.map(p => [p, PRODUCTS[p]]),
-        ['dsn', 'Designs'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
+        ['cv', 'CV Editor'], ['dsn', 'Designs'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
     $('dp').innerHTML = allowed.filter(p => p !== 'shapes').map(p => `<option value="${p}">${PRODUCTS[p]}</option>`).join('');
     if (me.role !== 'admin')
         $('dvl').classList.add('hide');
@@ -78,7 +78,7 @@ async function loadAll() {
 }
 function tab(t) {
     const view = t === 'shapes' ? 'shp' : t in PRODUCTS ? 'des' : t;
-    ['des', 'dsn', 'fnt', 'usr', 'shp'].forEach(x => $('v-' + x).classList.toggle('hide', x !== view));
+    ['des', 'dsn', 'fnt', 'usr', 'shp', 'cv'].forEach(x => $('v-' + x).classList.toggle('hide', x !== view));
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.id === 't-' + t));
     if (t === 'name_sticker' || t === 'cover')
         setMode(t);
@@ -87,21 +87,21 @@ function tab(t) {
 }
 /* ---------- rows ---------- */
 function renderRows() {
-    const f1 = $('f1').value || 'Iskoola Pota', f2 = $('f2').value;
+    const f1 = defaults.rows.f1 || $('f1').value || 'Iskoola Pota', f2 = defaults.rows.f2 || $('f2').value;
     const keys = ['n', 'c', 's', 'sc'];
     $('rows').innerHTML = heads() +
-        rows.map((r, i) => '<tr>' + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:'${j ? f2 : f1}'" oninput="rows[${i}].${k}=this.value">`).join('') +
+        rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:'${esc(r.style?.[j?'f2':'f1'] || (j ? f2 : f1))}'" oninput="rows[${i}].${k}=this.value">`).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
 function addRow() {
     const l = rows[rows.length - 1] || {};
-    rows.push({ n: '', c: l.c || '', s: l.s || '', sc: l.sc || '', q: 10, d: l.d ?? -1 });
+    rows.push({ n: '', c: l.c || '', s: l.s || '', sc: l.sc || '', q: 1, d: l.d ?? -1 });
     renderRows();
 }
 ['f1', 'f2'].forEach(i => $(i).onchange = renderRows);
 /* ---------- rendering ---------- */
-function sticker(c, lines, w, h, fa, fb, sa, sb2) {
+function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
     const cfg = c || {};
     const el = document.createElement('div');
     el.className = 'stk';
@@ -118,7 +118,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2) {
         d.textContent = x;
         d.style.fontFamily = `'${i ? fb : fa}'`;
         d.style.fontSize = (i ? sb2 : sa) + 'pt';
-        d.style.fontWeight = i ? '400' : '700';
+        applyFormat(d, i ? 'other' : 'name', style);
         t.appendChild(d);
     });
     el.appendChild(t);
@@ -160,13 +160,13 @@ function buildSheet(box, o) {
             const L = [r.n, r.c, r.s, r.sc].filter(x => x.trim());
             if (L.length)
                 for (let i = 0; i < (r.q || 1); i++)
-                    items.push({ L, d: o.design ?? r.d });
+                    items.push({ L, d: o.design ?? r.d, style:r.style });
         });
     const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
-    const f1 = $('f1').value, f2 = $('f2').value, s1 = o.s1 ?? +$('s1').value, s2 = o.s2 ?? +$('s2').value;
+    const f1 = defaults.rows.f1 || $('f1').value, f2 = defaults.rows.f2 || $('f2').value, s1 = o.s1 ?? +(defaults.rows.s1 || $('s1').value), s2 = o.s2 ?? +(defaults.rows.s2 || $('s2').value);
     box.innerHTML = '';
     let pg;
-    items.forEach(({ L, d }, i) => {
+    items.forEach(({ L, d, style }, i) => {
         if (i % per === 0) {
             pg = document.createElement('div');
             pg.className = 'page';
@@ -175,7 +175,7 @@ function buildSheet(box, o) {
         }
         const k = i % per;
         const cfg = designs.find(x => x.id === d)?.config;
-        const s = sticker(cfg, L, w, h, f1, f2, s1, s2);
+        const s = sticker(cfg, L, w, h, style?.f1 || f1, style?.f2 || f2, style?.s1 || s1, style?.s2 || s2, style);
         s._cfg = cfg || {};
         s.style.left = (ox + (k % cols) * (w + g)) + 'mm';
         s.style.top = (oy + Math.floor(k / cols) * (h + g)) + 'mm';
@@ -317,7 +317,7 @@ sb.auth.getSession().then((r) => r.data.session && init());
 /* ================= multi-product additions ================= */
 function heads() {
     const H = mode === 'cover' ? ['Title / Subject', 'Name', 'Class', 'School'] : ['Name', 'Line 2 (class)', 'Line 3 (subject)', 'Line 4 (school)'];
-    return '<tr>' + H.map(x => '<th>' + x).join('') + '<th>Design<th>Copies<th></tr>';
+    return '<tr><th>Row</th>' + H.map(x => '<th>' + x).join('') + '<th>Design<th>Copies<th></tr>';
 }
 function curDesigns() {
     const f = document.getElementById('dfl')?.value || '';
@@ -334,9 +334,8 @@ function setMode(m) {
     const cv = m === 'cover';
     $('fp').checked = cv;
     $('s1').value = cv ? '36' : '20';
-    $('s2').value = cv ? '22' : '14';
-    rows.forEach(r => { r.d = -1; if (r.q === (cv ? 10 : 1))
-        r.q = cv ? 1 : 10; });
+    $('s2').value = cv ? '22' : '14'; defaults.rows.s1=$('s1').value; defaults.rows.s2=$('s2').value; scope.rows='all'; selected.rows=null;
+    rows.forEach(r => { r.d = -1; });
     fillDesigns();
     renderRows();
     $('pages').innerHTML = '';
@@ -366,13 +365,13 @@ const SH = {
 function renderShapes() {
     const opt = (k) => Object.keys(SH).map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${SH[x][0]}</option>`).join('');
     const ff = $('sf').value || 'Iskoola Pota';
-    $('srows').innerHTML = '<tr><th>Shape<th>W mm<th>H mm<th>Qty<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
+    $('srows').innerHTML = '<tr><th>Row<th>Shape<th>W mm<th>H mm<th>Qty<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
     <td style="width:70px"><input type="number" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
     <td style="width:70px"><input type="number" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
     <td style="width:70px"><input type="number" value="${r.q}" oninput="shapeRows[${i}].q=+this.value">
     <td style="width:50px"><input type="color" value="${r.fill}" oninput="shapeRows[${i}].fill=this.value">
     <td style="width:50px"><input type="color" value="${r.stroke}" oninput="shapeRows[${i}].stroke=this.value">
-    <td><input value="${r.text.replace(/"/g, '&quot;')}" style="font-family:'${ff}'" oninput="shapeRows[${i}].text=this.value">
+    <td><input value="${r.text.replace(/"/g, '&quot;')}" style="font-family:'${esc(r.style?.sf || defaults.shapeRows.sf || ff)}'" oninput="shapeRows[${i}].text=this.value">
     <td><button onclick="shapeRows.splice(${i},1);renderShapes()">✕</button></tr>`).join('');
 }
 $('sf').onchange = renderShapes;
@@ -389,6 +388,7 @@ function shapeEl(r, ff, pt) {
         t.className = 'ln';
         t.textContent = r.text;
         t.style.cssText += `width:76%;text-align:center;font-family:'${ff}';font-size:${pt}pt`;
+        applyFormat(t, 'shape', r.style);
         w.appendChild(t);
         el.appendChild(w);
     }
@@ -418,7 +418,7 @@ function buildShapes(box, paper) {
             y = m;
             rowH = 0;
         }
-        const el = shapeEl(r, ff, pt);
+        const el = shapeEl(r, r.style?.sf || defaults.shapeRows.sf || ff, r.style?.sfs || defaults.shapeRows.sfs || pt);
         el.style.left = x + 'mm';
         el.style.top = y + 'mm';
         pg.appendChild(el);
@@ -656,14 +656,16 @@ function drawLn(ctx, ln, P, k) {
     ctx.beginPath();
     ctx.rect(x, y, w, h);
     ctx.clip();
-    ctx.font = `${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
     ctx.fillStyle = cs.color || '#000';
     ctx.textBaseline = 'alphabetic';
     const m = ctx.measureText(txt);
     const asc = m.fontBoundingBoxAscent ?? fs * .8, desc = m.fontBoundingBoxDescent ?? fs * .2;
-    const ctr = cs.textAlign === 'center';
-    ctx.textAlign = ctr ? 'center' : 'left';
-    ctx.fillText(txt, ctr ? x + w / 2 : x, y + (h - (asc + desc)) / 2 + asc);
+    const ctr = cs.textAlign === 'center', right = cs.textAlign === 'right';
+    ctx.textAlign = ctr ? 'center' : right ? 'right' : 'left';
+    const tx = ctr ? x+w/2 : right ? x+w : x, baseline = y+(h-(asc+desc))/2+asc;
+    ctx.fillText(txt, tx, baseline);
+    if (cs.textDecorationLine.includes('underline')) { const start = tx-(ctr?m.width/2:right?m.width:0); ctx.strokeStyle=ctx.fillStyle; ctx.lineWidth=Math.max(1,fs/16); ctx.beginPath(); ctx.moveTo(start,baseline+fs*.1); ctx.lineTo(start+m.width,baseline+fs*.1); ctx.stroke(); }
     ctx.restore();
 }
 function drawBorder(ctx, x, y, w, h, br, bw, style, col) {
@@ -842,7 +844,100 @@ function designPdf(id) {
     const o = {
         paper: paperSize('paper', 'ori'), design: id, sample: !hasText,
         fp: cover ? true : same ? $('fp').checked : false,
-        s1: same ? +$('s1').value : cover ? 36 : 20, s2: same ? +$('s2').value : cover ? 22 : 14,
+        s1: same ? +defaults.rows.s1 : cover ? 36 : 20, s2: same ? +defaults.rows.s2 : cover ? 22 : 14,
     };
     exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`);
+}
+
+// V2 formatting and productivity controls
+const formatState = {name:{bold:true,italic:false,underline:false,color:'#000000',align:''},other:{bold:false,italic:false,underline:false,color:'#000000',align:''},shape:{bold:false,italic:false,underline:false,color:'#000000',align:'center'}};
+function applyFormat(el,key){const f=arguments[2]?.[key] || formatState[key]; Object.assign(el.style,{fontWeight:f.bold?'700':'400',fontStyle:f.italic?'italic':'normal',textDecoration:f.underline?'underline':'none',color:f.color}); if(f.align)el.style.textAlign=f.align;}
+function refreshFormatting(key){if(key==='shape'){if($('spages').children.length)genShapes();}else{if($('pages').children.length)gen(); if($('dprev').children.length)prevD();}}
+Object.entries(formatState).forEach(([key,f])=>{const bar=$('fmt-'+key).querySelector('.fmtbar'); for(const [prop,label] of [['bold','B'],['italic','I'],['underline','U']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.title=prop;b.setAttribute('aria-label',prop);b.setAttribute('aria-pressed',f[prop]);if(prop==='bold')b.style.fontWeight='bold';if(prop==='italic')b.style.fontStyle='italic';if(prop==='underline')b.style.textDecoration='underline';b.onclick=()=>{changeFormat(key,prop,b.getAttribute('aria-pressed')!=='true');};bar.append(b);} const c=document.createElement('input');c.type='color';c.value=f.color;c.title='Text colour';c.setAttribute('aria-label','Text colour');c.onchange=()=>{changeFormat(key,'color',c.value);};bar.append(c);const a=document.createElement('select');a.setAttribute('aria-label','Text alignment');for(const [v,t] of [['','Default'],['left','Left'],['center','Center'],['right','Right']])a.add(new Option(t,v));a.value=f.align;a.onchange=()=>{changeFormat(key,'align',a.value);};bar.append(a);});
+function duplicateLast(kind){const a=kind==='rows'?rows:shapeRows;if(!a.length)return; a.push(JSON.parse(JSON.stringify(a[a.length-1])));kind==='rows'?renderRows():renderShapes();toast('Row duplicated');}
+function clearEntries(kind){if(!confirm('Clear all entries?'))return;if(kind==='rows'){rows=[];addRow();$('pages').innerHTML='';$('info').textContent='';}else{shapeRows=[];addShape();$('spages').innerHTML='';$('sinfo').textContent='';}toast('Entries cleared');}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;b.classList.remove('action-flash');void b.offsetWidth;b.classList.add('action-flash');});
+
+// V3: row-scoped typography; all-row changes replace only the edited property.
+const defaults={rows:{},shapeRows:{}};
+const selected={rows:null,shapeRows:null};
+const scope={rows:'all',shapeRows:'all'};
+const fields={rows:['f1','f2','s1','s2'],shapeRows:['sf','sfs']};
+const groups={rows:['name','other'],shapeRows:['shape']};
+const entries=k=>k==='rows'?rows:shapeRows;
+function syncScope(k){
+ if(!entries(k).includes(selected[k])){selected[k]=null;scope[k]='all';}
+ $(k+'-scope').value=scope[k];
+ $(k+'-status').textContent=scope[k]==='all'?'Editing all rows':'Editing row '+(entries(k).indexOf(selected[k])+1);
+ const st=scope[k]==='selected'?selected[k]?.style||{}:{};
+ fields[k].forEach(id=>{if(defaults[k][id]!==undefined)$(id).value=st[id]??defaults[k][id];});
+ groups[k].forEach(key=>{const f=st[key]||formatState[key],bar=$('fmt-'+key);bar.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',f[b.title]));bar.querySelector('input').value=f.color;bar.querySelector('select').value=f.align;});
+}
+function selectRow(k,i){selected[k]=entries(k)[i];scope[k]='selected';syncScope(k);k==='rows'?renderRows():renderShapes();}
+function changeScope(k,v){if(v==='selected'&&!entries(k).includes(selected[k]))selected[k]=entries(k)[0];scope[k]=v;syncScope(k);k==='rows'?renderRows():renderShapes();}
+function updateRowField(k,id){const v=$(id).value;if(scope[k]==='selected'&&selected[k]){(selected[k].style??={})[id]=v;}else{defaults[k][id]=v;entries(k).forEach(r=>{if(r.style)delete r.style[id];});}syncScope(k);k==='rows'?renderRows():renderShapes();refreshFormatting(k==='rows'?'name':'shape');}
+function changeFormat(key,prop,v){const k=key==='shape'?'shapeRows':'rows';if(scope[k]==='selected'&&selected[k]){const st=selected[k].style??={};(st[key]??={...formatState[key]})[prop]=v;}else{formatState[key][prop]=v;entries(k).forEach(r=>{if(r.style?.[key])r.style[key][prop]=v;});}syncScope(k);refreshFormatting(key);}
+function resetRowStyle(k){if(scope[k]!=='selected'||!selected[k])return;delete selected[k].style;syncScope(k);k==='rows'?renderRows():renderShapes();refreshFormatting(k==='rows'?'name':'shape');}
+for(const k of Object.keys(fields)){fields[k].forEach(id=>{if($(id).value)defaults[k][id]=$(id).value;$(id).onchange=()=>updateRowField(k,id);});}
+const originalRenderRows=renderRows,originalRenderShapes=renderShapes;
+renderRows=function(){for(const id of fields.rows)if(!defaults.rows[id]&&$(id).value)defaults.rows[id]=$(id).value;syncScope('rows');originalRenderRows();};
+renderShapes=function(){for(const id of fields.shapeRows)if(!defaults.shapeRows[id]&&$(id).value)defaults.shapeRows[id]=$(id).value;syncScope('shapeRows');originalRenderShapes();};
+
+/* V4: preview-only pagination and zoom. Print and PDF retain original dimensions. */
+for (const id of ['pages','spages']) {
+ const box=document.getElementById(id), work=box.parentElement, tabs=document.getElementById(id+'-tabs'), bar=work.querySelector('.zoom-bar'), range=bar.querySelector('input');
+ let index=0, scale=1, auto=true;
+ const list=()=>Array.from(box.children).filter(p=>p.classList.contains('page'));
+ function layout(){
+  const pages=list(), p=pages[index]; if(!p||!box.clientWidth||!box.clientHeight)return;
+  const w=parseFloat(p.style.width)*96/25.4,h=parseFloat(p.style.height)*96/25.4;
+  if(auto)scale=Math.min((box.clientWidth-32)/w,(box.clientHeight-32)/h,2);
+  scale=Math.max(.05,Math.min(2,scale));
+  pages.forEach((el,i)=>{el.toggleAttribute('data-inactive',i!==index);el.style.zoom=i===index?String(scale):'1';});
+  range.value=Math.round(scale*100);bar.querySelector('.zoom-value').textContent=Math.round(scale*100)+'%';
+ }
+ function select(n){const pages=list();index=Math.max(0,Math.min(n,pages.length-1));tabs.replaceChildren();pages.forEach((p,i)=>{const b=document.createElement('button');b.type='button';b.textContent='Page '+(i+1);b.setAttribute('role','tab');b.setAttribute('aria-selected',String(i===index));b.onclick=()=>select(i);tabs.append(b);});bar.querySelector('.page-count').textContent=pages.length?(index+1)+' / '+pages.length:'0 / 0';bar.querySelector('[data-z=prev]').disabled=index===0;bar.querySelector('[data-z=next]').disabled=index>=pages.length-1;layout();box.scrollTop=0;box.scrollLeft=0;}
+ bar.addEventListener('click',e=>{const z=e.target.closest('[data-z]')?.dataset.z;if(!z)return;if(z==='prev'||z==='next'){select(index+(z==='next'?1:-1));return;}auto=z==='fit';if(z==='actual')scale=1;if(z==='in')scale+=.1;if(z==='out')scale-=.1;layout();});
+ range.addEventListener('input',()=>{auto=false;scale=Number(range.value)/100;layout();});
+ new MutationObserver(()=>select(index)).observe(box,{childList:true});
+ new ResizeObserver(layout).observe(box);select(0);
+}
+
+/* V4.1: vertical editor and shared full-width bulk table. */
+for(const k of ['rows','shapeRows']){
+ const table=$(k==='rows'?'rows':'srows'), scroll=table.parentElement, panel=scroll.parentElement;
+ const editor=document.createElement('div');editor.className='vertical-editor';scroll.before(editor);
+ const overlay=document.createElement('div');overlay.className='bulk-overlay';overlay.hidden=true;
+ const modal=document.createElement('div');modal.className='bulk-modal';modal.setAttribute('role','dialog');modal.setAttribute('aria-label','Bulk editor');overlay.append(modal);document.body.append(overlay);
+ const header=document.createElement('div');header.className='bulk-header';header.textContent='Bulk sticker details editor';modal.append(header);
+ const button=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;return b;};
+ const close=()=>{closePick();overlay.hidden=true;panel.insertBefore(scroll,editor.nextSibling);scroll.hidden=true;draw();};
+ header.append(button('Done',close));modal.append(button('+ Add row',()=>add()));
+ const open=()=>{overlay.hidden=false;modal.append(scroll);scroll.hidden=false;};
+ let current=null,timer;
+ const refresh=()=>{clearTimeout(timer);timer=setTimeout(()=>{if($(k==='rows'?'pages':'spages').children.length)(k==='rows'?gen:genShapes)();},180);};
+ const choose=i=>{if(!entries(k)[i])return;current=entries(k)[i];selectRow(k,i);};
+ const add=()=>{(k==='rows'?addRow:addShape)();choose(entries(k).length-1);refresh();};
+ function draw(){
+  const a=entries(k);if(a.includes(selected[k]))current=selected[k];if(!a.includes(current))current=a[0];const i=a.indexOf(current);editor.replaceChildren();
+  const nav=document.createElement('div');nav.className='row-nav';const sel=document.createElement('select');sel.setAttribute('aria-label','Select row');a.forEach((r,j)=>{const o=new Option('Row '+String(j+1).padStart(2,'0')+' - '+(r.n||r.text||'Untitled'),j);sel.add(o);});sel.value=String(i);sel.onchange=()=>choose(+sel.value);
+  const prev=button('<',()=>choose(i-1)),next=button('>',()=>choose(i+1));prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
+  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0].cells).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source)continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);editor.append(label);}}}
+  const actions=document.createElement('div');actions.className='vertical-actions';actions.append(button('+ Add row',add),button('Duplicate',()=>{if(!current)return;a.push(JSON.parse(JSON.stringify(current)));choose(a.length-1);refresh();}),button('Delete',()=>{if(i<0||!confirm('Delete this row?'))return;a.splice(i,1);current=a[Math.min(i,a.length-1)];if(current)choose(a.indexOf(current));else (k==='rows'?renderRows:renderShapes)();refresh();}));editor.append(actions,button('Open bulk editor',open));
+ }
+ const old=k==='rows'?renderRows:renderShapes;const wrapped=function(){old();draw();};if(k==='rows')renderRows=wrapped;else renderShapes=wrapped;
+ if(k==='rows'){
+ const oldPick=pickDesign;
+ pickDesign=function(id){
+  const target=pkTarget;
+  if(!target)return;
+  oldPick(id);
+  // Rebuild the canonical table before cloning its design button again.
+  // Otherwise the vertical editor clones the previous design from the hidden table.
+  renderRows();
+  refresh();
+ };
+}
+ scroll.hidden=true;panel.querySelectorAll('.action-bar button').forEach(b=>{if(/^(addRow|addShape|duplicateLast)/.test(b.getAttribute('onclick')||''))b.hidden=true;});
+ table.addEventListener('input',refresh);table.addEventListener('change',refresh);overlay.addEventListener('click',e=>{if(e.target===overlay)close();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!overlay.hidden)close();});draw();
 }
