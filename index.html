@@ -84,6 +84,25 @@ body.si label{font-size:12.5px}
 .lbox .lo button:hover,.lbox .lo button:focus-visible{border-color:var(--ac);transform:translateY(-3px)}
 .lbox .lo button.on{border-color:var(--ac);background:#f50f8714}
 @media print{.lm,.lt{display:none!important}}
+
+/* ===== THUMBNAILS / PICKER / PDF ===== */
+.thumb{position:relative;display:block;overflow:hidden;background:#fff;border:1px solid var(--bd);border-radius:5px;flex:none}
+.thumb .stk{transform-origin:0 0}
+#thumbstage,#pdfstage{position:fixed;left:-10000px;top:0;pointer-events:none}
+#pdfstage *{animation:none!important}
+.dpk{display:flex;align-items:center;gap:8px;text-align:left;min-width:150px;max-width:100%;padding:4px}
+.dpk span:not(.thumb){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.dpop{position:fixed;z-index:40;width:min(350px,92vw);max-height:60vh;overflow:auto;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px;box-shadow:0 12px 32px #0005;animation:pop .2s both}
+.dpi{display:flex;flex-direction:column;gap:4px;align-items:stretch;padding:5px;border-radius:8px;font-size:12px;text-align:center}
+.dpi:hover,.dpi.on{border-color:var(--ac)}.dpi.on{background:#f50f8714}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.dcard .thumb,.dpi .thumb{align-self:center}
+.dcard{border:1px solid var(--bd);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--card)}
+.dnm{display:flex;flex-direction:column}.dnm small{opacity:.65}
+.dbt{display:flex;gap:4px;flex-wrap:wrap}.dbt button{padding:3px 8px;font-size:12px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:var(--tl);color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:60}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+@media print{#toast,.dpop{display:none!important}}
 </style></head><body>
 <script>
 /* ===== CONFIGURE ===== */
@@ -105,14 +124,14 @@ const SUPABASE_URL='https://nfjoqborzobictlsmavr.supabase.co', SUPABASE_KEY='eyJ
 <label>Margin (mm)<input id="mg" type="number" value="8"></label>
 <label>Gap (mm)<input id="gp" type="number" value="3"></label>
 <label>Fit to page<input id="fp" type="checkbox" style="width:auto"></label>
-<label>Design (all rows)<select id="dsel" onchange="applyAll()"></select></label>
+<label>Design (all rows)<select id="dsel" class="hide" onchange="applyAll()"></select><button type="button" class="dpk" id="dselb" data-d="-1" onclick="openPick(this)"></button></label>
 <label>Filter designs<select id="dfl" onchange="fillDesigns();renderRows()"></select></label>
 <label>Name font<select class="fs" id="f1"></select></label>
 <label>Other lines font<select class="fs" id="f2"></select></label>
 <label>Name size (pt)<input id="s1" type="number" value="20"></label>
 <label>Other size (pt)<input id="s2" type="number" value="14"></label></div></div>
 <div class="card"><table id="rows"></table>
-<button onclick="addRow()">+ Row</button> <button class="p" onclick="gen()">Generate</button> <button onclick="print()">Print / PDF</button> <span id="info"></span></div>
+<button onclick="addRow()">+ Row</button> <button class="p" onclick="gen()">Generate</button> <button onclick="print()">Print / PDF</button> <button onclick="savePdf()">Save PDF</button> <span id="info"></span></div>
 <div class="pages" id="pages"></div></section>
 <!-- SHAPES -->
 <section id="v-shp" class="hide"><div class="card"><div class="g">
@@ -122,7 +141,7 @@ const SUPABASE_URL='https://nfjoqborzobictlsmavr.supabase.co', SUPABASE_KEY='eyJ
 <label>Gap (mm)<input id="sgp" type="number" value="3"></label>
 <label>Text font<select class="fs" id="sf"></select></label>
 <label>Text size (pt)<input id="sfs" type="number" value="12"></label></div></div>
-<div class="card"><table id="srows"></table><button onclick="addShape()">+ Row</button> <button class="p" onclick="genShapes()">Generate</button> <button onclick="print()">Print / PDF</button> <span id="sinfo"></span></div>
+<div class="card"><table id="srows"></table><button onclick="addShape()">+ Row</button> <button class="p" onclick="genShapes()">Generate</button> <button onclick="print()">Print / PDF</button> <button onclick="savePdfShapes()">Save PDF</button> <span id="sinfo"></span></div>
 <div class="pages" id="spages"></div></section>
 <!-- DESIGNS -->
 <section id="v-dsn" class="hide"><div class="card"><h3>Add design</h3><div class="g">
@@ -139,7 +158,7 @@ const SUPABASE_URL='https://nfjoqborzobictlsmavr.supabase.co', SUPABASE_KEY='eyJ
 <label>Product<select id="fprod" onchange="renderLists()"><option value="">All</option><option value="name_sticker">Name stickers</option><option value="cover">Cover pages</option></select></label>
 <label>Visibility<select id="fvis" onchange="renderLists()"><option value="">All</option><option value="1">Public</option><option value="0">Personal</option></select></label>
 <label>Owner<select id="fown" onchange="renderLists()"></select></label></div>
-<div id="dlist"></div></div></section>
+<div id="dlist" class="dgrid"></div></div></section>
 <!-- FONTS -->
 <section id="v-fnt" class="hide"><div class="card"><h3>Add font</h3><div class="g">
 <label>Name<input id="fn"></label><label>Type<select id="fk"><option value="legacy">Sinhala legacy (FM Abhaya…)</option><option value="unicode">Sinhala Unicode</option><option value="english">English</option></select></label>
@@ -154,6 +173,7 @@ const SUPABASE_URL='https://nfjoqborzobictlsmavr.supabase.co', SUPABASE_KEY='eyJ
 <div class="card"><table id="ulist"></table></div></section>
 </div><div class="pages" id="pp"></div></div>
 
+<div id="dpop" class="dpop hide"></div>
 <div id="lm" class="lm hide" role="dialog" aria-modal="true" aria-labelledby="lmt" data-x><div class="lbox"><img id="lmlogo" alt="">
 <h3 id="lmt">භාෂාව තෝරන්න</h3><p>Select your language</p>
 <div class="lo"><button data-l="si">සිංහල<small>Sinhala</small></button><button data-l="en">English<small>ඉංග්‍රීසි</small></button></div></div></div>
@@ -167,6 +187,9 @@ if(e)new MutationObserver(function(){if(e.textContent.trim()){l.classList.remove
 /* ===== LANGUAGE (Sinhala / English) ===== */
 (function(){
 var D={
+'Name Stickers':'නම ස්ටිකර්','Cover Pages':'කවර පිටු','Shapes Print':'හැඩතල මුද්‍රණය','Plain border':'සරල දාරය','All designs':'සියලු නිර්මාණ','My designs':'මගේ නිර්මාණ','Public only':'පොදු පමණි','Make personal':'පුද්ගලික කරන්න','Make public':'පොදු කරන්න','Update design':'නිර්මාණය යාවත්කාලීන කරන්න','None':'කිසිවක් නැත','Active':'සක්‍රිය','Save PDF':'PDF සුරකින්න',
+'Title / Subject':'මාතෘකාව / විෂය','Class':'පන්තිය','School':'පාසල','Line 2 (class)':'පේළි 2 (පන්තිය)','Line 3 (subject)':'පේළි 3 (විෂය)','Line 4 (school)':'පේළි 4 (පාසල)','Design':'නිර්මාණය','Copies':'පිටපත්',
+'Shape':'හැඩය','W mm':'පළල mm','H mm':'උස mm','Fill':'පිරවුම','Border':'දාරය','Text':'පෙළ','Rectangle':'සෘජුකෝණාස්‍රය','Rounded rectangle':'වටකුරු සෘජුකෝණාස්‍රය','Circle / Ellipse':'කවය / ඉලිප්සය','Triangle':'ත්‍රිකෝණය','Diamond':'දියමන්තිය','Hexagon':'ෂඩ්භුජය','Star':'තරුව','Heart':'හදවත',
 'Sticker Designer':'ස්ටිකර් නිර්මාණය','Sticker Designer – Login':'ස්ටිකර් නිර්මාණය – පිවිසීම','Login':'පිවිසෙන්න','Logout':'ඉවත් වන්න',
 'Email':'විද්‍යුත් තැපෑල','Password':'මුරපදය','Designer':'නිර්මාණය','Shapes':'හැඩතල','Designs':'නිර්මාණ','Fonts':'අකුරු','Users':'පරිශීලකයින්',
 'Paper':'කඩදාසි','Orientation':'දිශානතිය','Portrait':'සිරස්','Landscape':'තිරස්','Custom…':'අභිරුචි…',
