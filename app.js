@@ -309,7 +309,9 @@ async function mkUser() {
         return;
     }
     const products = Array.from(document.querySelectorAll('.cp:checked')).map(c => c.value);
-    await sb.from('profiles').update({ products }).eq('id', data.id);
+    const productResult = await sb.from('profiles').update({ products }).eq('id', data.id);
+    if(productResult.error){$('umsg').textContent='Account created; product update failed: '+productResult.error.message;return;}
+    if(window.saveNewBusinessLogo) {try{await window.saveNewBusinessLogo(data.id)}catch(e){$('umsg').textContent='Account created; logo failed: '+e.message;loadUsers();return;}}
     $('umsg').textContent = 'Created ✓';
     loadUsers();
 }
