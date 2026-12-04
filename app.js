@@ -19,7 +19,7 @@ async function login() {
         $('lerr').textContent = error.message;
         return;
     }
-    init();
+    await init();
 }
 async function init() {
     const { data: { user } } = await sb.auth.getUser();
@@ -34,8 +34,8 @@ async function init() {
             : 'Account not active. Contact admin.';
         return;
     }
-    $('login').classList.add('hide');
-    $('app').classList.remove('hide');
+
+
     const allowed = me.role === 'admin' ? Object.keys(PRODUCTS) : (me.products?.length ? me.products : ['name_sticker']);
     const tabs = [...allowed.map(p => [p, PRODUCTS[p]]),
         ['cv', 'CV Editor'], ['dsn', 'Designs'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
@@ -45,7 +45,7 @@ async function init() {
     $('nav').innerHTML = tabs.map(t => `<button id="t-${t[0]}" onclick="tab('${t[0]}')">${t[1]}</button>`).join('') +
         `<span style="margin-left:auto">${me.shop || me.email}</span><button onclick="sb.auth.signOut().then(()=>location.reload())">Logout</button>`;
     await loadAll();
-    tab(allowed[0]);
+    // Suite initialization selects Home after permissions are loaded.
 }
 async function loadAll() {
     TH.clear();
@@ -305,7 +305,7 @@ async function mkUser() {
         body: { email: $('ue').value, password: $('up').value, shop: $('us').value, role: $('ur').value },
     });
     if (error || data?.error) {
-        $('umsg').textContent = data?.error || error.message;
+        let detail=data?.error || error?.message || 'Unknown error'; try { if(error?.context instanceof Response){const body=await error.context.json();detail=body.error||body.message||detail;} }catch{} $('umsg').textContent=detail+' — check create-user deployment and Supabase Edge Function logs.';
         return;
     }
     const products = Array.from(document.querySelectorAll('.cp:checked')).map(c => c.value);
@@ -315,7 +315,7 @@ async function mkUser() {
     $('umsg').textContent = 'Created ✓';
     loadUsers();
 }
-sb.auth.getSession().then((r) => r.data.session && init());
+window.addEventListener('DOMContentLoaded', () => { sb.auth.getSession().then(r => { if(r.data.session) return init(); }).catch(e => $('lerr').textContent=e.message); });
 /* ================= multi-product additions ================= */
 function heads() {
     const H = mode === 'cover' ? ['Title / Subject', 'Name', 'Class', 'School'] : ['Name', 'Line 2 (class)', 'Line 3 (subject)', 'Line 4 (school)'];
@@ -345,7 +345,7 @@ function setMode(m) {
 }
 function paperSize(sel, ori) {
     const v = $(sel).value;
-    const [a, b] = v === 'c' ? (prompt('Width,Height mm', '210,297') || '210,297').split(',').map(Number) : v.split(',').map(Number);
+    const [a, b] = v === 'c' ? (document.getElementById(sel+'-custom')?.value || '210,297').split(',').map(Number) : v.split(',').map(Number);
     return $(ori).value === 'Landscape' ? [b, a] : [a, b];
 }
 async function saveP(el) {
