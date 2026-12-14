@@ -245,3 +245,41 @@
     .editor-toolbar,.selection-frame,.canvas-tip,.work-area>[role=status] {display:none!important}
     .work-area .page {-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+@media screen {
+    #ns-notice {
+        position:fixed;bottom:53px;left:50%;transform:translateX(-50%);z-index:99999;
+        max-width:min(90vw,650px);padding:10px 16px;border-radius:9px;background:#1d2540;color:#fff;
+        box-shadow:0 8px 24px #2226;overflow-wrap:anywhere;text-align:center
+    }
+    .ns-confirm {min-width:min(340px,90vw);border:1px solid var(--bd);border-radius:12px}
+    .ns-confirm button {margin-right:8px}
+    .ns-home-actions {margin-top:18px}
+    #v-home .ns-home-actions button {min-width:0;background:#fff;color:var(--tx);padding:8px 14px;font-size:14px;border-color:var(--bd)}
+    .ns-pos-dialog {color:var(--tx);background:white;width:min(720px,92vw);border:1px solid var(--bd);border-radius:12px;max-height:90vh;overflow:auto}
+    .pos-dialog-fields {display:grid;gap:12px}
+    .pos-dialog-fields :is(input,select) {max-width:100%}
+    .pos-action-group {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+    .pos-action-group .p {background:#087f68;color:#fff;border-color:#087f68}
+    .pos-error {color:#97233e;margin:0}
+    .pos-error:empty {display:none}
+    .pos-receipt-line {display:grid;align-items:end;gap:6px;padding:7px;background:#f4f7fa;grid-template-columns:minmax(100px,2fr) minmax(75px,1fr) minmax(75px,1fr) auto}
+    .pos-table-scroll {overflow:auto;margin:8px 0}
+    .pos-data-table {background:white;border:1px solid var(--bd);min-width:420px}
+    .pos-data-table :is(th,td) {padding:8px;border-bottom:1px solid var(--bd)}
+    .pos-data-table th {background:#eef1f7;color:#28314e}
+    .pos-report-output .pos-charts {grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
+    .pos-report-output .pos-data-table {min-width:0}
+    .pos-chart-bars {display:grid;gap:9px;margin-bottom:14px}
+    .pos-chart-row {display:grid;gap:6px;grid-template-columns:minmax(70px,1fr) minmax(55px,1fr) auto;align-items:center;font-size:11px}
+    .pos-chart-row .pos-track {margin:0}
+    .pos-chart-row .pos-chart-loss {background:#e05a75}
+    .ns-backup-dialog p {overflow-wrap:anywhere}
+    @media(max-width:600px) {.pos-receipt-line {grid-template-columns:1fr 1fr}}
+}
+@media print {#ns-notice {display:none!important}}
+
+@media screen {
+    .ns-stock-dialog {background:transparent;border:0;padding:0;max-width:96vw}
+    .ns-stock-dialog::backdrop {background:#17223599}
+}
