@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 let me;
 let designs = [];
 let fonts = [];
+const fontLoadErrors = new Set();
 let rows = [{ n: '', c: '', s: '', sc: '', q: 1, d: -1 }];
 let ownerMap = {};
 let img = null;
@@ -50,26 +51,36 @@ async function loadAll() {
     TH.clear();
     designs = (await sb.from('designs').select('*').eq('active', true).order('id')).data || [];
     designs = designs.concat(nsBuiltins);
-    fonts = (await sb.from('fonts').select('*').order('name')).data || [];
+    const fontResult = await sb.from('fonts').select('*').order('name');
+    fonts = fontResult.data || [];
+    fontLoadErrors.clear();
     if (me.role === 'admin') {
         const pr = (await sb.from('profiles').select('id,email,shop')).data || [];
         ownerMap = Object.fromEntries(pr.map((p) => [p.id, p.shop || p.email]));
     }
-    await Promise.all(fonts.map(async (f) => {
+    await Promise.all(fonts.map(async f => {
         try {
-            const ff = new FontFace(f.name, `url(${f.url})`);
-            await ff.load();
-            document.fonts.add(ff);
+            const face = new FontFace(f.name, `url(${JSON.stringify(f.url)})`);
+            document.fonts.add(await face.load());
+        } catch {
+            fontLoadErrors.add(f.name);
         }
-        catch { /* skip bad font */ }
     }));
-    const all = [...BASE, ...fonts.map(f => [f.name, f.kind])];
-    document.querySelectorAll('.fs').forEach(s => {
-        const v = s.value;
-        s.innerHTML = all.map(f => `<option value="${f[0]}">${f[0]} (${f[1]})</option>`).join('');
-        if (v)
-            s.value = v;
-    });
+    const choices = new Map(BASE);
+    for (const f of fonts) choices.set(f.name, f.kind);
+    for (const select of document.querySelectorAll('.fs')) {
+        const current = select.value;
+        select.replaceChildren(...Array.from(choices, ([name, kind]) => {
+            const status = fontLoadErrors.has(name) ? ' · uploaded file unavailable' : '';
+            return new Option(`${name} (${kind})${status}`, name);
+        }));
+        if (choices.has(current)) select.value = current;
+    }
+    for (const status of document.querySelectorAll('.font-catalog-status')) {
+        status.hidden = !fontResult.error;
+        status.textContent = fontResult.error ? 'Uploaded fonts could not be listed. Built-in fonts are available.' : '';
+    }
+    renderFonts();
     fillFilters();
     fillDesigns();
     renderRows();
@@ -90,12 +101,16 @@ function tab(t) {
     if (t === 'usr')
         loadUsers().catch(e => $('umsg').textContent=e.message);
 }
+function fontStack(family) {
+    const fallbacks = '"Noto Sans Sinhala", "Iskoola Pota", "Nirmala UI", "Sinhala Sangam MN", sans-serif';
+    return family ? `${JSON.stringify(family)}, ${fallbacks}` : fallbacks;
+}
 /* ---------- rows ---------- */
 function renderRows() {
     const f1 = defaults.rows.f1 || $('f1').value || 'Iskoola Pota', f2 = defaults.rows.f2 || $('f2').value;
     const keys = ['n', 'c', 's', 'sc'];
     $('rows').innerHTML = heads() +
-        rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:'${esc(r.style?.[j?'f2':'f1'] || (j ? f2 : f1))}'" oninput="rows[${i}].${k}=this.value">`).join('') +
+        rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:${esc(fontStack(r.style?.[j?'f2':'f1'] || (j ? f2 : f1)))}" oninput="rows[${i}].${k}=this.value">`).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
@@ -141,7 +156,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
         d.className = 'ln';
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
-        d.style.fontFamily = isName ? '+fa+' : '+fb+';
+        d.style.fontFamily = fontStack(isName ? fa : fb);
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
         applyFormat(d, isName ? 'name' : 'other', style);
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
@@ -298,8 +313,24 @@ function renderLists() {
             (!d.builtin && (adm || own) ? `<button onclick="delD(${d.id})">Delete</button>` : '') + '</div></div>';
     }).join('') || 'None';
     $('dlist').querySelectorAll('.tslot').forEach(s => s.replaceWith(thumbOf(+s.dataset.id, 200)));
-    if (me.role === 'admin')
-        $('flist').innerHTML = fonts.map(f => `<div style="font-family:'${f.name}';font-size:18px">${f.name} <small>(${f.kind})</small> <button onclick="delF(${f.id})">Delete</button></div>`).join('');
+}
+function renderFonts() {
+    if (me.role !== 'admin') return;
+    const list = $('flist');
+    list.replaceChildren();
+    for (const font of fonts) {
+        const row = document.createElement('div');
+        row.style.fontFamily = fontStack(font.name);
+        row.append(document.createTextNode(font.name + ' '));
+        const status = document.createElement('small');
+        status.textContent = '(' + font.kind + (fontLoadErrors.has(font.name) ? ' · uploaded file unavailable' : '') + ') ';
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Delete';
+        remove.onclick = () => delF(font.id);
+        row.append(status, remove);
+        list.append(row);
+    }
 }
 async function delD(id) { await sb.from('designs').update({ active: false }).eq('id', id); loadAll(); }
 async function delF(id) { await sb.from('fonts').delete().eq('id', id); loadAll(); }
@@ -410,7 +441,7 @@ function renderShapes() {
     <td style="width:70px"><input type="number" value="${r.q}" oninput="shapeRows[${i}].q=+this.value">
     <td style="width:50px"><input type="color" value="${r.fill}" oninput="shapeRows[${i}].fill=this.value">
     <td style="width:50px"><input type="color" value="${r.stroke}" oninput="shapeRows[${i}].stroke=this.value">
-    <td><input value="${r.text.replace(/"/g, '&quot;')}" style="font-family:'${esc(r.style?.sf || defaults.shapeRows.sf || ff)}'" oninput="shapeRows[${i}].text=this.value">
+    <td><input value="${r.text.replace(/"/g, '&quot;')}" style="font-family:${esc(fontStack(r.style?.sf || defaults.shapeRows.sf || ff))}" oninput="shapeRows[${i}].text=this.value">
     <td><button onclick="shapeRows.splice(${i},1);renderShapes()">✕</button></tr>`).join('');
 }
 $('sf').onchange = renderShapes;
@@ -427,7 +458,8 @@ function shapeEl(r, ff, pt) {
         const t = document.createElement('div');
         t.className = 'ln';
         t.textContent = r.text;
-        t.style.cssText += `width:76%;text-align:center;font-family:'${ff}';font-size:${pt}pt`;
+        t.style.cssText += `width:76%;text-align:center;font-size:${pt}pt`;
+        t.style.fontFamily = fontStack(ff);
         applyFormat(t, 'shape', r.style);
         w.appendChild(t);
         el.appendChild(w);

@@ -140,7 +140,12 @@
             tools.append(b);
         }
         entry.querySelector('h3').remove();
-        panes.Content.append(entry);
+        panes.Content.append(button('Change fonts', () => show('Typography', true)), entry);
+        const fontHelp = element('small', '', 'For Sinhala Unicode, use Noto Sans Sinhala. For legacy text, select the font used to type it.');
+        const fontStatus = element('small', 'font-catalog-status');
+        fontStatus.setAttribute('role', 'status');
+        fontStatus.hidden = true;
+        panes.Typography.append(fontHelp, fontStatus);
         if (kind === 'rows') {
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);
