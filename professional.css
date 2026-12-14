@@ -256,7 +256,20 @@
     .ns-confirm button {margin-right:8px}
     .ns-home-actions {margin-top:18px}
     #v-home .ns-home-actions button {min-width:0;background:#fff;color:var(--tx);padding:8px 14px;font-size:14px;border-color:var(--bd)}
-    .ns-pos-dialog {color:var(--tx);background:white;width:min(720px,92vw);border:1px solid var(--bd);border-radius:12px;max-height:90vh;overflow:auto}
+    .pos-dialog {
+        color:var(--tx);background:var(--card);width:min(420px,92vw);max-height:90vh;
+        border:1px solid var(--bd);border-radius:12px;overflow:auto;
+        box-shadow:0 18px 48px #171e3633;
+    }
+    .pos-dialog::backdrop {background:#17223566}
+    .pos-dialog:not(.ns-pos-dialog) form {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .pos-dialog:not(.ns-pos-dialog) form>label {grid-column:1/-1}
+    .pos-dialog:not(.ns-pos-dialog) form>label:has(input[type=checkbox]) {
+        flex-direction:row;align-items:center;gap:8px;
+    }
+    .pos-dialog:not(.ns-pos-dialog) form>input:not([type=checkbox]) {grid-column:1/-1}
+    .pos-dialog:not(.ns-pos-dialog) form>h3 {grid-column:1/-1;margin:0}
+    .ns-pos-dialog {width:min(720px,92vw)}
     .pos-dialog-fields {display:grid;gap:12px}
     .pos-dialog-fields :is(input,select) {max-width:100%}
     .pos-action-group {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
