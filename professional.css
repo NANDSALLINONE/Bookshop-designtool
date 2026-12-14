@@ -296,3 +296,12 @@
     .ns-stock-dialog {background:transparent;border:0;padding:0;max-width:96vw}
     .ns-stock-dialog::backdrop {background:#17223599}
 }
+
+@media screen {
+    .ns-backup-dialog fieldset{min-width:0;margin:12px 0;border:1px solid var(--bd);border-radius:9px;padding:12px}
+    .ns-backup-dialog legend{font-weight:700;padding:0 5px}
+    .ns-backup-dialog fieldset p{margin:0}
+    .ns-backup-dialog label:has(input[type=checkbox]){flex-direction:row;align-items:center}
+    .ns-backup-dialog [role=status]{overflow-wrap:anywhere}
+    .ns-backup-dialog .pos-data-table{min-width:0}
+}
