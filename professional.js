@@ -367,6 +367,7 @@
         }
     });
     window.addEventListener('ns-project-restored', capture);
+    window.addEventListener('ns-edit-completed', capture);
     for (const box of [$('pages'),$('spages')]) {
         const tabs = $(box.id+'-tabs');
         tabs.addEventListener('keydown', e => {

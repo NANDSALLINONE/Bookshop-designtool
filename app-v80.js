@@ -298,7 +298,7 @@ function prevD() {
 }
 async function saveD() {
     if (!$('dn').value) {
-        alert('Name?');
+        nsNotify('Name?');
         return;
     }
     const row = { name: $('dn').value, config: dcfg(), product: $('dp').value };
@@ -308,7 +308,7 @@ async function saveD() {
         ? await sb.from('designs').update(row).eq('id', editId)
         : await sb.from('designs').insert({ ...row, is_public: me.role === 'admin' && $('dv').value === '1' });
     if (error) {
-        alert(error.message);
+        nsNotify(error.message);
         return;
     }
     resetD();
@@ -350,19 +350,19 @@ async function delF(id) { await sb.from('fonts').delete().eq('id', id); loadAll(
 async function saveF() {
     const f = $('ff').files?.[0], n = $('fn').value;
     if (!f || !n) {
-        alert('Name and file needed');
+        nsNotify('Name and file needed');
         return;
     }
     const path = Date.now() + '_' + f.name.replace(/[^\w.]/g, '_');
     const u = await sb.storage.from('fonts').upload(path, f);
     if (u.error) {
-        alert(u.error.message);
+        nsNotify(u.error.message);
         return;
     }
     const url = sb.storage.from('fonts').getPublicUrl(path).data.publicUrl;
     const { error } = await sb.from('fonts').insert({ name: n, kind: $('fk').value, url });
     if (error) {
-        alert(error.message);
+        nsNotify(error.message);
         return;
     }
     loadAll();
@@ -378,7 +378,7 @@ async function loadUsers() {
 async function upU(id, o) {
     const { error } = await sb.from('profiles').update(o).eq('id', id);
     if (error)
-        alert(error.message);
+        nsNotify(error.message);
 }
 // Uses the create-user Edge Function (service role stays on the server)
 async function mkUser() {
@@ -531,7 +531,7 @@ function genShapes() {
     return r.count > 0;
 }
 /* ---------- per-row designs & visibility ---------- */
-function randomCategory(){const pool=curDesigns();if(!$('catFilter').value||!pool.length){alert('Choose a category with designs first.');return;}const kind=$('randomMode').value;let bag=[];const pick=()=>{if(kind==='repeat')return pool[Math.floor(Math.random()*pool.length)].id;if(!bag.length)bag=pool.slice();return bag.splice(Math.floor(Math.random()*bag.length),1)[0].id;};const same=kind==='same'?pick():null;for(const r of rows){const n=Math.max(1,Math.min(5000,Math.ceil(Number(r.q)||1)));r.randomDesigns=Array.from({length:n},()=>same??pick());r.d=r.randomDesigns[0];}renderRows();gen();}
+function randomCategory(){const pool=curDesigns();if(!$('catFilter').value||!pool.length){nsNotify('Choose a category with designs first.');return;}const kind=$('randomMode').value;let bag=[];const pick=()=>{if(kind==='repeat')return pool[Math.floor(Math.random()*pool.length)].id;if(!bag.length)bag=pool.slice();return bag.splice(Math.floor(Math.random()*bag.length),1)[0].id;};const same=kind==='same'?pick():null;for(const r of rows){const n=Math.max(1,Math.min(5000,Math.ceil(Number(r.q)||1)));r.randomDesigns=Array.from({length:n},()=>same??pick());r.d=r.randomDesigns[0];}renderRows();gen();}
 function dlabel(d) { return d.name + (d.is_public === false ? ' (personal)' : ''); }
 function dOpts(sel) {
     const list = curDesigns(), cur = designs.find(x => x.id === sel);
@@ -544,7 +544,7 @@ function applyAll() { rows.forEach(r => {r.d = +$('dsel').value;delete r.randomD
 async function togPub(id, pub) {
     const { error } = await sb.from('designs').update({ is_public: pub }).eq('id', id);
     if (error)
-        alert(error.message);
+        nsNotify(error.message);
     loadAll();
 }
 /* ---------- edit & filters ---------- */
@@ -957,7 +957,7 @@ function applyFormat(el,key){const f=arguments[2]?.[key] || formatState[key]; Ob
 function refreshFormatting(key){if(key==='shape'){if($('spages').children.length)genShapes();}else{if($('pages').children.length)gen(); if($('dprev').children.length)prevD();}}
 Object.entries(formatState).forEach(([key,f])=>{const bar=$('fmt-'+key).querySelector('.fmtbar'); for(const [prop,label] of [['bold','B'],['italic','I'],['underline','U']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.title=prop;b.setAttribute('aria-label',prop);b.setAttribute('aria-pressed',f[prop]);if(prop==='bold')b.style.fontWeight='bold';if(prop==='italic')b.style.fontStyle='italic';if(prop==='underline')b.style.textDecoration='underline';b.onclick=()=>{changeFormat(key,prop,b.getAttribute('aria-pressed')!=='true');};bar.append(b);} const c=document.createElement('input');c.type='color';c.value=f.color;c.title='Text colour';c.setAttribute('aria-label','Text colour');c.onchange=()=>{changeFormat(key,'color',c.value);};bar.append(c);const a=document.createElement('select');a.setAttribute('aria-label','Text alignment');for(const [v,t] of [['','Default'],['left','Left'],['center','Center'],['right','Right']])a.add(new Option(t,v));a.value=f.align;a.onchange=()=>{changeFormat(key,'align',a.value);};bar.append(a);});
 function duplicateLast(kind){const a=kind==='rows'?rows:shapeRows;if(!a.length)return; a.push(JSON.parse(JSON.stringify(a[a.length-1])));kind==='rows'?renderRows():renderShapes();toast('Row duplicated');}
-function clearEntries(kind){if(!confirm('Clear all entries?'))return;if(kind==='rows'){rows=[];addRow();$('pages').innerHTML='';$('info').textContent='';}else{shapeRows=[];addShape();$('spages').innerHTML='';$('sinfo').textContent='';}toast('Entries cleared');}
+async function clearEntries(kind){if(!(await nsConfirm('Clear all entries?')))return;if(kind==='rows'){rows=[];addRow();$('pages').innerHTML='';$('info').textContent='';}else{shapeRows=[];addShape();$('spages').innerHTML='';$('sinfo').textContent='';}toast('Entries cleared');window.dispatchEvent(new Event('ns-edit-completed'));}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;b.classList.remove('action-flash');void b.offsetWidth;b.classList.add('action-flash');});
 
 // V3: row-scoped typography; all-row changes replace only the edited property.
@@ -1066,7 +1066,7 @@ for(const k of ['rows','shapeRows']){
   const prev=button('‹',()=>choose(i-1)),next=button('›',()=>choose(i+1));prev.setAttribute('aria-label','Previous row');next.setAttribute('aria-label','Next row');prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
   editor.dataset.row=String(i);
   if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source)continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);editor.append(label);}}}
-  const actions=document.createElement('div');actions.className='vertical-actions';actions.append(button('+ Add row',add),button('Duplicate',()=>{if(!current)return;a.push(JSON.parse(JSON.stringify(current)));choose(a.length-1);refresh();}),button('Delete',()=>{if(i<0||!confirm('Delete this row?'))return;a.splice(i,1);current=a[Math.min(i,a.length-1)];if(current)choose(a.indexOf(current));else (k==='rows'?renderRows:renderShapes)();refresh();}));editor.append(actions,button('Open bulk editor',open));
+  const actions=document.createElement('div');actions.className='vertical-actions';actions.append(button('+ Add row',add),button('Duplicate',()=>{if(!current)return;a.push(JSON.parse(JSON.stringify(current)));choose(a.length-1);refresh();}),button('Delete',async()=>{if(i<0||!(await nsConfirm('Delete this row?')))return;a.splice(i,1);current=a[Math.min(i,a.length-1)];if(current)choose(a.indexOf(current));else (k==='rows'?renderRows:renderShapes)();refresh();window.dispatchEvent(new Event('ns-edit-completed'));}));editor.append(actions,button('Open bulk editor',open));
  }
  const old=k==='rows'?renderRows:renderShapes;const wrapped=function(){old();draw();};if(k==='rows')renderRows=wrapped;else renderShapes=wrapped;
  if(k==='rows'){
