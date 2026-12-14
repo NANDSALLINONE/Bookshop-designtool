@@ -147,6 +147,24 @@
         fontStatus.hidden = true;
         panes.Typography.append(fontHelp, fontStatus);
         if (kind === 'rows') {
+            const [panel, lineFonts] = details('Fonts by line', 'sticker-line-fonts');
+            panel.open = true;
+            for (const key of stickerLineKeys) {
+                const label = element('label');
+                const text = element('span');
+                const select = element('select');
+                select.id = 'sticker-line-font-' + key;
+                text.id = select.id + '-label';
+                select.setAttribute('aria-labelledby', text.id);
+                select.dataset.lineFont = key;
+                select.onchange = () => updateStickerLineFont(key, select.value);
+                label.htmlFor = select.id;
+                label.append(text, select);
+                lineFonts.append(label);
+            }
+            panes.Typography.append(panel);
+        }
+        if (kind === 'rows') {
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);
             const [templates, templateFields] = details('Apply templates to all rows');
@@ -191,6 +209,7 @@
     }
     configureEditor('des', 'rows', 'Name Stickers');
     configureEditor('shp', 'shapeRows', 'Shapes Print');
+    paintLineFontControls();
     nsLayoutEditor();
     const art= $('v-dsn').querySelector('fieldset');
     const artControls=details('Advanced artwork editor');
@@ -304,6 +323,7 @@
         const saved = draftByMode.get(product);
         // Initialize independent drafts the first time each product is opened.
         rows = [{n:'',c:'',s:'',sc:'',q:1,d:-1}];
+        delete defaults.rows.lineFonts;
         switchMode(product);
         if (saved) restore('rows',saved.data,saved.preview,saved.row);
         else if (initialStickerControls) {

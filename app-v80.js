@@ -9,6 +9,11 @@ let rows = [{ n: '', c: '', s: '', sc: '', q: 1, d: -1 }];
 let ownerMap = {};
 let img = null;
 const PRODUCTS = { name_sticker: 'Name Stickers', cover: 'Cover Pages', shapes: 'Shapes Print' };
+const stickerLineKeys = ['n', 'c', 's', 'sc'];
+const stickerLineNames = {
+    name_sticker: ['Name', 'Class', 'Subject', 'School'],
+    cover: ['Title / Subject', 'Name', 'Class', 'School']
+};
 let mode = 'name_sticker';
 const BASE = [
     ['Iskoola Pota', 'unicode'], ['Noto Sans Sinhala', 'unicode'], ['Arial', 'english'],
@@ -106,11 +111,15 @@ function fontStack(family) {
     return family ? `${JSON.stringify(family)}, ${fallbacks}` : fallbacks;
 }
 /* ---------- rows ---------- */
+function stickerLineFont(row, key) {
+    const group = key === 'n' ? 'f1' : 'f2';
+    return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
+        row.style?.[group] || defaults.rows[group] || $(group).value || 'Iskoola Pota';
+}
 function renderRows() {
-    const f1 = defaults.rows.f1 || $('f1').value || 'Iskoola Pota', f2 = defaults.rows.f2 || $('f2').value;
-    const keys = ['n', 'c', 's', 'sc'];
     $('rows').innerHTML = heads() +
-        rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` + keys.map((k, j) => `<td><input value="${String(r[k]).replace(/"/g, '&quot;')}" style="font-family:${esc(fontStack(r.style?.[j?'f2':'f1'] || (j ? f2 : f1)))}" oninput="rows[${i}].${k}=this.value">`).join('') +
+        rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` +
+            stickerLineKeys.map(key => `<td><input value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key)))}" oninput="rows[${i}].${key}=this.value">`).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
@@ -156,7 +165,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
         d.className = 'ln';
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
-        d.style.fontFamily = fontStack(isName ? fa : fb);
+        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb));
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
         applyFormat(d, isName ? 'name' : 'other', style);
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
@@ -200,10 +209,14 @@ function buildSheet(box, o) {
     }
     else
         rows.forEach((r,row) => {
-            const L = [r.n, r.c, r.s, r.sc,...(r.extra||[])].map((line,i) => ({
-                ...(typeof line === 'object' && line ? line : {text:line}),
-                group:i===0?'name':'other'
-            })).filter(line => String(line.text ?? '').trim());
+            const L = stickerLineKeys.map(key => ({
+                text: r[key],
+                group: key === 'n' ? 'name' : 'other',
+                font: stickerLineFont(r, key)
+            })).concat((r.extra || []).map(line => ({
+                ...(line && typeof line === 'object' ? line : {text:line}),
+                group: 'other'
+            }))).filter(line => String(line.text ?? '').trim());
             if (L.length)
                 for (let i = 0; i < (r.q || 1); i++)
                     items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row });
@@ -962,6 +975,44 @@ function syncScope(k){
  const st=scope[k]==='selected'?selected[k]?.style||{}:{};
  fields[k].forEach(id=>{if(defaults[k][id]!==undefined)$(id).value=st[id]??defaults[k][id];});
  groups[k].forEach(key=>{const f=st[key]||formatState[key],bar=$('fmt-'+key);bar.querySelectorAll('button[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',f[b.title]));bar.querySelector('input').value=f.color;bar.querySelector('select').value=f.align;});
+ if(k==='rows')paintLineFontControls();
+}
+function lineFontChoices(value, defaultLabel) {
+    const choices = [['', defaultLabel], ...Array.from($('f1').options, option => [option.value, option.text])];
+    if (value && !choices.some(([name]) => name === value)) {
+        choices.push([value, value + ' (unavailable)']);
+    }
+    return choices;
+}
+function paintLineFontControls() {
+    const root = $('sticker-line-fonts');
+    if (!root) return;
+    const rowScope = scope.rows === 'selected' && selected.rows;
+    for (const [index,key] of stickerLineKeys.entries()) {
+        const control = root.querySelector(`[data-line-font="${key}"]`);
+        const value = (rowScope ? selected.rows.style?.lineFonts?.[key] : defaults.rows.lineFonts?.[key]) || '';
+        const label = control.previousElementSibling;
+        if (label.dataset.product !== mode) {
+            label.textContent = stickerLineNames[mode][index] + ' font';
+            label.dataset.product = mode;
+        }
+        control.replaceChildren(...lineFontChoices(value, rowScope ? 'Use all-rows setting' : 'Use group font')
+            .map(([name,text]) => new Option(text,name)));
+        control.value = value;
+    }
+}
+function updateStickerLineFont(key, value) {
+    const row = scope.rows === 'selected' ? selected.rows : null;
+    const style = row ? (row.style ??= {}) : defaults.rows;
+    if (value) (style.lineFonts ??= {})[key] = value;
+    else if (style.lineFonts) delete style.lineFonts[key];
+    if (!row) {
+        for (const entry of rows) {
+            if (entry.style?.lineFonts) delete entry.style.lineFonts[key];
+        }
+    }
+    renderRows();
+    refreshFormatting('name');
 }
 function selectRow(k,i){selected[k]=entries(k)[i];scope[k]='selected';syncScope(k);k==='rows'?renderRows():renderShapes();}
 function changeScope(k,v){if(v==='selected'&&!entries(k).includes(selected[k]))selected[k]=entries(k)[0];scope[k]=v;syncScope(k);k==='rows'?renderRows():renderShapes();}
@@ -1060,8 +1111,11 @@ function nsLayoutEditor() {
  const refresh=()=>{if($('pages').children.length)gen();};
  function field(host,label,type,value,change,opts) {
   const wrap=document.createElement('label');
-  wrap.textContent=label;
+  const caption=document.createElement('span');
+  caption.textContent=label;
+  caption.id=host.id+'-field-'+host.children.length;
   const e=document.createElement(type==='select'?'select':'input');
+  e.setAttribute('aria-labelledby',caption.id);
   if(type==='select')for(const [v,t] of opts)e.add(new Option(t,v));
   else e.type=type;
   if(type==='checkbox')e.checked=!!value;else e.value=value;
@@ -1070,7 +1124,7 @@ function nsLayoutEditor() {
    change(type==='checkbox'?e.checked:type==='number'?Number(e.value):e.value);
    refresh();
   };
-  wrap.append(e);
+  wrap.append(caption,e);
   host.append(wrap);
  }
  field(layoutHost,'Horizontal alignment','select',l.align||'format',v=>getLayout().align=v==='format'?'':v,[['format','Use typography'],['left','Left'],['center','Center'],['right','Right']]);
@@ -1096,10 +1150,13 @@ function nsLayoutEditor() {
   b.onclick=()=>{fn();nsLayoutEditor();refresh();};
   extraHost.append(b);
  };
- (row.extra||[]).forEach((line,i)=>{
-  field(extraHost,'Extra line '+(i+1),'text',line.text,v=>line.text=v);
-  field(extraHost,'Font size (pt)','number',line.size||11,v=>line.size=Math.max(1,Math.min(200,v)));
-  field(extraHost,'Text colour','color',line.color||'#000000',v=>line.color=v);
+ (row.extra||[]).forEach((item,i)=>{
+  const line = item && typeof item === 'object' ? item : {text:item};
+  const edit = (key,value) => {line[key]=value;row.extra[i]=line;};
+  field(extraHost,'Extra line '+(i+1),'text',line.text,v=>edit('text',v));
+  field(extraHost,'Extra line '+(i+1)+' font','select',line.font||'',v=>edit('font',v),lineFontChoices(line.font,'Use other-lines font'));
+  field(extraHost,'Font size (pt)','number',line.size||11,v=>edit('size',Math.max(1,Math.min(200,v))));
+  field(extraHost,'Text colour','color',line.color||'#000000',v=>edit('color',v));
   if(i>0)btn('Move line '+(i+1)+' up',()=>{[row.extra[i-1],row.extra[i]]=[row.extra[i],row.extra[i-1]];});
   btn('Remove line '+(i+1),()=>row.extra.splice(i,1));
  });
