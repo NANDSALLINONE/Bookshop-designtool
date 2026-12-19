@@ -205,6 +205,10 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
         const d = document.createElement('div');
         d.className = 'ln';
         if (x?.key) d.dataset.textLayer = x.key;
+        const offset = x?.arrangeOffset ?? layout.lineOffsets?.[x?.key];
+        if (Number.isFinite(offset?.x) && Number.isFinite(offset?.y)) {
+            d.style.transform = `translate(${artwork.w*offset.x/100}mm,${artwork.h*offset.y/100}mm)`;
+        }
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
         d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb));

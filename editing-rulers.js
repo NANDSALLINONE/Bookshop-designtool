@@ -4,12 +4,15 @@
     const changeEvent = 'ns-editing-guides-changed';
     const guideStore = new Map();
     const preferenceKey = 'ns.editing-rulers.v1';
-    const preferences = {rulers:true,guides:true,grid:false,snap:false,snapGuides:true,snapGrid:true,gridSpacing:10};
-    const validSpacing = value => Number.isFinite(value) && value>=1 && value<=100;
+    const units = {mm:1,cm:10,in:25.4,pt:25.4/72,px:25.4/96};
+    const preferences = {rulers:true,guides:true,grid:false,snap:false,snapGuides:true,snapGrid:true,gridSpacing:5,unit:'mm'};
+    const validSpacing = value => Number.isFinite(value) && value>=0.5 && value<=100;
+    const displayMeasure = mm => String(Number((mm/units[preferences.unit]).toFixed(5)));
+    const physicalMeasure = value => value*units[preferences.unit];
     try {
         const stored = JSON.parse(localStorage.getItem(preferenceKey));
         for (const key of Object.keys(preferences)) {
-            if (key==='gridSpacing' ? validSpacing(stored?.[key]) : typeof stored?.[key]==='boolean') preferences[key] = stored[key];
+            if (key==='gridSpacing' ? validSpacing(stored?.[key]) : key==='unit' ? Object.hasOwn(units,stored?.unit) : typeof stored?.[key]==='boolean') preferences[key] = stored[key];
         }
     } catch { /* The editor still works when local storage is unavailable. */ }
 
@@ -160,8 +163,11 @@
         function drawTicks(axis, origin, scale, length, space) {
             const {ticks,rail} = rulers[axis];
             const horizontal = axis==='x';
-            const major = [5,10,20,25,50,100,200,500,1000].find(n=>n*scale>=34) || 1000;
-            const minor = major%5===0 ? major/5 : major/2;
+            const unit = units[preferences.unit];
+            const stops = preferences.unit==='in' ? [0.25,0.5,1,2,4,8,16,32,64] : [0.1,0.2,0.5,1,2,5,10,20,50,100,200,500,1000];
+            const major = stops.find(n=>n*unit*scale>=37) || stops.at(-1);
+            const divisions = preferences.unit==='in' ? 4 : 5;
+            const minor = major*unit/divisions;
             const first = Math.max(0,Math.ceil(-origin/(minor*scale)));
             const last = Math.floor(Math.min(length,(space-origin)/scale)/minor);
             const depth = horizontal ? rail.clientHeight : rail.clientWidth;
@@ -169,12 +175,12 @@
             let strokes='';
             for (let step=first;step<=last;step++) {
                 const mm = step*minor, px = origin+mm*scale;
-                const labelled = mm%major===0;
+                const labelled = step%divisions===0;
                 const from = depth-(labelled ? 9 : 5);
                 strokes += horizontal ? `M${px} ${from}V${depth}` : `M${from} ${px}H${depth}`;
                 if (labelled) {
                     const label = svgElement('text',horizontal ? {x:px+2,y:10} : {x:depth-11,y:px+3,'text-anchor':'end'});
-                    label.textContent = mm;
+                    label.textContent = String(Number((step*major/divisions).toFixed(4)));
                     ticks.append(label);
                 }
             }
@@ -212,7 +218,7 @@
                     const marker = create('span','editing-guide-marker');
                     marker.guide = guide;
                     marker.style[vertical?'left':'top'] = pos+'px';
-                    marker.title = `${vertical?'Vertical':'Horizontal'} guide · ${guide.mm} mm`;
+                    marker.title = `${vertical?'Vertical':'Horizontal'} guide · ${displayMeasure(guide.mm)} ${preferences.unit}`;
                     rulers[guide.axis].rail.append(marker);
                 }
             }
@@ -228,6 +234,7 @@
             frame = 0;
             const hasPage = Boolean(box.querySelector(':scope > .page'));
             work.classList.toggle('has-editing-rulers',preferences.rulers && hasPage);
+            corner.textContent = preferences.unit;
             toggle.textContent = preferences.rulers ? 'Hide rulers' : 'Show rulers';
             toggle.setAttribute('aria-label',toggle.textContent);
             gridToggle.textContent = preferences.grid ? 'Hide grid' : 'Show grid';
@@ -310,13 +317,14 @@
             snapping.innerHTML = `<legend>Grid and snapping</legend>
                 <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGuides"> Snap to guides</label>
                 <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGrid"> Snap to grid</label>
-                <label class="studio-field">Grid spacing (mm)<input type="number" min="1" max="100" step="0.1" data-grid-spacing></label>
+                <label class="studio-field">Measurement units<select data-measure-unit><option value="mm">Millimetres (mm)</option><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option><option value="pt">Points (pt)</option><option value="px">Pixels (px at 96 dpi)</option></select></label>
+                <label class="studio-field"><span data-grid-label>Grid spacing (mm)</span><input type="number" step="any" data-grid-spacing></label>
                 <p class="studio-help">Turn on Snap in the toolbar. Selected targets remain active when hidden. Hold Alt while dragging to move freely.</p>`;
             form.innerHTML = `<p class="studio-help">Drag from the top ruler for a horizontal guide, or from the left ruler for a vertical guide. Drag a blue ruler marker to move its guide.</p>
                 <label class="editing-guide-visibility"><input type="checkbox" data-show-guides> Show guides</label>
                 <div class="editing-guide-fields">
                     <label class="studio-field">Direction<select name="axis"><option value="x">Vertical</option><option value="y">Horizontal</option></select></label>
-                    <label class="studio-field">Position (mm)<input name="position" type="number" min="0" step="0.01" required></label>
+                    <label class="studio-field"><span data-position-label>Position (mm)</span><input name="position" type="number" min="0" step="any" required></label>
                 </div>
                 <button type="submit" class="p">Add guide</button>`;
             const status = create('p','studio-help');
@@ -328,12 +336,19 @@
             const targets = [...snapping.querySelectorAll('[data-preference]')];
             for (const target of targets) target.onchange = ()=>setPreference(target.dataset.preference,target.checked);
             const spacing = snapping.querySelector('[data-grid-spacing]');
+            const unitControl = snapping.querySelector('[data-measure-unit]');
+            unitControl.onchange = ()=>{
+                const mm = physicalMeasure(position.valueAsNumber);
+                setPreference('unit',unitControl.value);
+                if (Number.isFinite(mm)) position.value = displayMeasure(mm);
+            };
             spacing.onchange = ()=>{
-                if (!spacing.reportValidity() || !validSpacing(spacing.valueAsNumber)) {
-                    spacing.value = preferences.gridSpacing;
+                const mm = number(physicalMeasure(spacing.valueAsNumber));
+                if (!spacing.reportValidity() || !validSpacing(mm)) {
+                    spacing.value = displayMeasure(preferences.gridSpacing);
                     return;
                 }
-                setPreference('gridSpacing',spacing.valueAsNumber);
+                setPreference('gridSpacing',mm);
             };
             work.append(dialog);
             const axis = form.elements.axis, position = form.elements.position;
@@ -342,7 +357,7 @@
             function setMax() {
                 const view = measure();
                 const max = view ? (axis.value==='x'?view.width:view.height) : 0;
-                position.max = String(max);
+                position.max = displayMeasure(max);
                 return max;
             }
             axis.onchange = ()=>{setMax();};
@@ -350,7 +365,7 @@
                 event.preventDefault();
                 const page = measure();
                 if (!page || !form.reportValidity()) return;
-                guides(product()).push({axis:axis.value,page:page.index,mm:number(position.valueAsNumber)});
+                guides(product()).push({axis:axis.value,page:page.index,mm:number(physicalMeasure(position.valueAsNumber))});
                 if (!preferences.guides) setPreference('guides',true);
                 recordGuideChange();
                 position.focus();
@@ -359,27 +374,33 @@
             function update() {
                 visibility.checked = preferences.guides;
                 for (const target of targets) target.checked = preferences[target.dataset.preference];
-                spacing.value = preferences.gridSpacing;
+                unitControl.value = preferences.unit;
+                spacing.min = displayMeasure(0.5);
+                spacing.max = displayMeasure(100);
+                spacing.value = displayMeasure(preferences.gridSpacing);
+                snapping.querySelector('[data-grid-label]').textContent = `Grid spacing (${preferences.unit})`;
+                form.querySelector('[data-position-label]').textContent = `Position (${preferences.unit})`;
+                setMax();
                 const page = measure();
                 const rows = guides(product()).filter(guide=>guide.page===page?.index);
                 status.textContent = page ? `Page ${page.index+1} · ${rows.length} ${rows.length===1?'guide':'guides'}` : 'Generate a page to add guides.';
                 list.replaceChildren();
                 for (const guide of rows) {
                     const row = create('li');
-                    const label = create('label','studio-field',guide.axis==='x'?'Vertical (mm)':'Horizontal (mm)');
+                    const label = create('label','studio-field',(guide.axis==='x'?'Vertical':'Horizontal')+` (${preferences.unit})`);
                     const input = create('input');
                     input.type = 'number';
                     input.min = '0';
-                    input.max = String(guide.axis==='x'?page.width:page.height);
-                    input.step = '0.01';
+                    input.max = displayMeasure(guide.axis==='x'?page.width:page.height);
+                    input.step = 'any';
                     input.required = true;
-                    input.value = String(guide.mm);
+                    input.value = displayMeasure(guide.mm);
                     input.onchange = ()=>{
                         if (!input.reportValidity()) {
-                            input.value = String(guide.mm);
+                            input.value = displayMeasure(guide.mm);
                             return;
                         }
-                        guide.mm = number(input.valueAsNumber);
+                        guide.mm = number(physicalMeasure(input.valueAsNumber));
                         schedule();
                         window.dispatchEvent(new Event('ns-edit-completed'));
                     };
@@ -390,12 +411,12 @@
                         recordGuideChange();
                         position.focus({preventScroll:true});
                     });
-                    remove.setAttribute('aria-label',`Remove ${guide.axis==='x'?'vertical':'horizontal'} guide at ${guide.mm} mm`);
+                    remove.setAttribute('aria-label',`Remove ${guide.axis==='x'?'vertical':'horizontal'} guide at ${displayMeasure(guide.mm)} ${preferences.unit}`);
                     row.append(label,remove);
                     list.append(row);
                 }
             }
-            dialog.prepare = ()=>{position.value = String(Math.min(10,setMax())); update();};
+            dialog.prepare = ()=>{position.value = displayMeasure(Math.min(10,setMax())); update();};
             window.addEventListener(changeEvent,()=>{if (dialog.open) update();});
             return dialog;
         }

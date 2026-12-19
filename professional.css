@@ -640,3 +640,33 @@
     }
     .editing-snap-settings legend {padding: 0 5px; font-weight: 650}
 }
+
+@media screen {
+    .arrange-toolbar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 6px 8px;
+        background: #f1f5fb;
+        border-bottom: 1px solid var(--bd);
+    }
+    .arrange-toolbar [role=status] {font-size: 12px; padding: 0 4px; font-weight: 650}
+    .arrange-toolbar button {font-size: 11px; padding: 4px 6px}
+    .arrange-mode .selection-frame {display: none}
+    .arrange-mode :is(.shp[data-row],.ln[data-text-layer]) {cursor: move; touch-action: none}
+    .arrange-outlines {
+        position: absolute;
+        inset: 0;
+        z-index: 9;
+        pointer-events: none;
+    }
+    .arrange-outlines span {
+        position: absolute;
+        border: 1px solid #5538cf;
+        outline: 1px solid #ffffffa0;
+    }
+}
+@media print {
+    .arrange-toolbar,.arrange-outlines {display: none !important}
+}

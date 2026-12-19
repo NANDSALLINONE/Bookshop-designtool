@@ -62,12 +62,14 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
 
     function setCanvasTool(tool) {
         section.dataset.canvasTool = tool;
+        if (tool==='text') editor.disableArrangement?.();
         moveTool.setAttribute('aria-pressed', String(tool === 'move'));
         textTool.setAttribute('aria-pressed', String(tool === 'text'));
         work.querySelector('.canvas-tip').textContent = tool === 'text'
             ? 'Click a line on the page to edit it.'
             : 'Drag a text area to move it. Double-click a line to edit.';
     }
+    editor.setCanvasTool = setCanvasTool;
     setCanvasTool('move');
     function editPreview(event) {
         const line = event.target.closest('[data-text-layer]');

@@ -583,6 +583,7 @@
     Object.values(editors).forEach(editor=>{
         setupCanvas(editor);
         attachEditingRulers(editor);
+        attachCanvasArrangement(editor,capture);
     });
     enhanceStudioEditor(editors.des, {element, button, capture});
 })();
