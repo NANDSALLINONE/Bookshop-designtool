@@ -5,10 +5,12 @@
     const guideStore = new Map();
     const preferenceKey = 'ns.editing-rulers.v1';
     const units = {mm:1,cm:10,in:25.4,pt:25.4/72,px:25.4/96};
+    const unitNames = {mm:'Millimetres',cm:'Centimetres',in:'Inches',pt:'Points',px:'Pixels at 96 dpi'};
     const preferences = {rulers:true,guides:true,grid:false,snap:false,snapGuides:true,snapGrid:true,gridSpacing:5,unit:'mm'};
     const validSpacing = value => Number.isFinite(value) && value>=0.5 && value<=100;
     const displayMeasure = mm => String(Number((mm/units[preferences.unit]).toFixed(5)));
     const physicalMeasure = value => value*units[preferences.unit];
+    const measurementFields = new WeakMap();
     try {
         const stored = JSON.parse(localStorage.getItem(preferenceKey));
         for (const key of Object.keys(preferences)) {
@@ -48,6 +50,93 @@
         control.onclick = fn;
         return control;
     }
+    function unitPicker(compact) {
+        const select = create('select');
+        select.setAttribute('aria-label','Measurement units');
+        for (const [unit,name] of Object.entries(unitNames)) {
+            const option = create('option','',compact ? unit : `${name} (${unit})`);
+            option.value = unit;
+            option.title = name;
+            select.append(option);
+        }
+        select.value = preferences.unit;
+        return select;
+    }
+    function measurementField(name, read, write, minimum, caption) {
+        const input = create('input','property-measure');
+        input.type = 'number';
+        input.step = 'any';
+        input.inputMode = 'decimal';
+        const display = mm => String(Number((mm/units[preferences.unit]).toFixed(8)));
+        const captionFor = () => `${name} (${preferences.unit})`;
+        const sync = () => {
+            const label = captionFor();
+            if (caption) caption.textContent = label;
+            else input.setAttribute('aria-label',label);
+            if (minimum !== undefined) input.min = display(minimum);
+            const mm = read();
+            const value = mm === '' || !Number.isFinite(+mm) ? '' : display(+mm);
+            if (input.value !== value) input.value = value;
+        };
+        input.addEventListener('input', () => {
+            const mm = physicalMeasure(input.valueAsNumber);
+            if (Number.isFinite(mm) && input.validity.valid && input.valueAsNumber !== +display(+read())) {
+                write(Math.max(minimum ?? -Infinity,Number(mm.toFixed(8))),'input');
+            }
+        });
+        input.addEventListener('change', () => {
+            if (input.value !== '' && input.validity.valid) write(+read(),'change');
+            sync();
+        });
+        input.addEventListener('blur',sync);
+        measurementFields.set(input,sync);
+        sync();
+        return input;
+    }
+    window.syncEditingMeasurements = () => {
+        for (const input of document.querySelectorAll('.property-measure')) measurementFields.get(input)?.();
+        for (const group of document.querySelectorAll('[data-custom-paper]')) {
+            group.hidden = document.getElementById(group.dataset.customPaper).value !== 'c';
+        }
+        for (const cell of document.querySelectorAll('#srows [data-bulk-measure]')) {
+            cell.textContent = `${cell.dataset.bulkMeasure} (${preferences.unit})`;
+        }
+    };
+    window.bindEditingMeasurement = (source,name,caption = null) => {
+        const input = measurementField(name,()=>source.value,(mm,event)=>{
+            source.value = mm;
+            source.dispatchEvent(new Event(event,{bubbles:true}));
+        },source.min === '' ? undefined : +source.min,caption);
+        source.hidden = true;
+        source.after(input);
+        if (caption) input.closest('label').after(source);
+        source.addEventListener('input',()=>{
+            if (document.activeElement !== input) measurementFields.get(input)();
+        });
+        source.addEventListener('ns-measurement-sync',measurementFields.get(input));
+        return input;
+    };
+    window.bindEditingPaper = (paper, source) => {
+        const group = create('div','custom-paper-dimensions');
+        group.dataset.customPaper = paper.id;
+        group.hidden = paper.value !== 'c';
+        paper.closest('label').after(group);
+        for (const [axis, name] of ['Paper width','Paper height'].entries()) {
+            const label = create('label');
+            const caption = create('span');
+            const input = measurementField(name,()=>source.value.split(',')[axis],(mm,event)=>{
+                const pair = source.value.split(',');
+                pair[axis] = mm;
+                source.value = pair.join(',');
+                source.dispatchEvent(new Event(event,{bubbles:true}));
+            },0.01,caption);
+            label.append(caption,input);
+            group.append(label);
+        }
+        paper.addEventListener('change',syncEditingMeasurements);
+    };
+    window.addEventListener(changeEvent,syncEditingMeasurements);
+    window.addEventListener('ns-project-restored',syncEditingMeasurements);
     function svgElement(tag, attributes) {
         const node = document.createElementNS('http://www.w3.org/2000/svg',tag);
         for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
@@ -91,11 +180,20 @@
         const dialog = makeGuideDialog();
         const toggle = button('Hide rulers',()=>setPreference('rulers',!preferences.rulers));
         const manage = button('Guides',openGuideDialog);
-        actions.insertBefore(toggle,actions.children[3] || null);
         const gridToggle = button('Show grid',()=>setPreference('grid',!preferences.grid));
         const snapToggle = button('Snap off',()=>setPreference('snap',!preferences.snap));
         snapToggle.title = 'Adjust snap targets and grid spacing in Guides';
-        toggle.after(gridToggle,snapToggle,manage);
+        toggle.dataset.toolIcon = 'ruler';
+        gridToggle.dataset.toolIcon = 'grid';
+        snapToggle.dataset.toolIcon = 'snap';
+        manage.dataset.toolIcon = 'guides';
+        const unitLabel = create('label','editor-unit-picker');
+        unitLabel.dataset.toolIcon = 'ruler';
+        unitLabel.title = 'Units for editing rulers, guides and the grid';
+        const toolbarUnit = unitPicker(true);
+        toolbarUnit.onchange = ()=>setPreference('unit',toolbarUnit.value);
+        unitLabel.append(create('span','','Units'),toolbarUnit);
+        actions.children[2].after(unitLabel,toggle,gridToggle,snapToggle,manage);
         let frame=0, drag=null, snapMarks=[];
 
         function snapAxis(axis, position, extent, bounds, transform, resize, activeGuides) {
@@ -317,7 +415,7 @@
             snapping.innerHTML = `<legend>Grid and snapping</legend>
                 <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGuides"> Snap to guides</label>
                 <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGrid"> Snap to grid</label>
-                <label class="studio-field">Measurement units<select data-measure-unit><option value="mm">Millimetres (mm)</option><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option><option value="pt">Points (pt)</option><option value="px">Pixels (px at 96 dpi)</option></select></label>
+                <label class="studio-field" data-unit-field>Measurement units</label>
                 <label class="studio-field"><span data-grid-label>Grid spacing (mm)</span><input type="number" step="any" data-grid-spacing></label>
                 <p class="studio-help">Turn on Snap in the toolbar. Selected targets remain active when hidden. Hold Alt while dragging to move freely.</p>`;
             form.innerHTML = `<p class="studio-help">Drag from the top ruler for a horizontal guide, or from the left ruler for a vertical guide. Drag a blue ruler marker to move its guide.</p>
@@ -336,7 +434,9 @@
             const targets = [...snapping.querySelectorAll('[data-preference]')];
             for (const target of targets) target.onchange = ()=>setPreference(target.dataset.preference,target.checked);
             const spacing = snapping.querySelector('[data-grid-spacing]');
-            const unitControl = snapping.querySelector('[data-measure-unit]');
+            const unitControl = unitPicker(false);
+            unitControl.dataset.measureUnit = '';
+            snapping.querySelector('[data-unit-field]').append(unitControl);
             unitControl.onchange = ()=>{
                 const mm = physicalMeasure(position.valueAsNumber);
                 setPreference('unit',unitControl.value);
@@ -434,7 +534,10 @@
         const resize = new ResizeObserver(schedule);
         resize.observe(box);
         resize.observe(work);
-        window.addEventListener(changeEvent,schedule);
+        window.addEventListener(changeEvent,()=>{
+            toolbarUnit.value = preferences.unit;
+            schedule();
+        });
         window.addEventListener('ns-workspace',schedule);
         schedule();
     };

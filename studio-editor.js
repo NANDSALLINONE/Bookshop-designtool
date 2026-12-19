@@ -53,6 +53,11 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
     templateTool.dataset.templateTrigger = '';
     const keyboardTool = button('Sinhala keyboard', () => openText(rows[rowIndex()], activeLayer, true));
     const ideasTool = button('Design ideas', openIdeas);
+    moveTool.dataset.toolIcon = 'move';
+    textTool.dataset.toolIcon = 'text';
+    templateTool.dataset.toolIcon = 'templates';
+    keyboardTool.dataset.toolIcon = 'keyboard';
+    ideasTool.dataset.toolIcon = 'ideas';
     const primaryTools = element('div', 'studio-tool-group');
     const extraTools = element('div', 'studio-tool-group');
     primaryTools.append(moveTool, textTool, templateTool);

@@ -20,16 +20,19 @@ window.attachCanvasArrangement = (editor, capture) => {
         return control;
     }
     const toggle = button('Multi-select',()=>setActive(!enabled));
+    toggle.dataset.toolIcon = 'select';
     toggle.setAttribute('aria-pressed','false');
     const actions = [
         ['Align left','left'],['Align center','center'],['Align right','right'],
         ['Equal horizontal spacing','horizontal'],['Equal vertical spacing','vertical']
     ].map(([label,operation])=>{
         const control = button(label,()=>arrange(operation));
+        control.dataset.toolIcon = operation;
         control.dataset.minimum = ['horizontal','vertical'].includes(operation) ? '3' : '2';
         return control;
     });
     const clear = button('Clear selection',clearSelection);
+    clear.dataset.toolIcon = 'clear';
     toolbar.append(status,...actions,clear);
     editor.actions.append(toggle);
     box.before(toolbar);

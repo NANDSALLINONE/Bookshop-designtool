@@ -68,6 +68,9 @@
         const undo = button('Undo', () => step(-1));
         const redo = button('Redo', () => step(1));
         const focus = button('Hide properties', () => toggleFocus(!section.classList.contains('focus-mode')));
+        undo.dataset.toolIcon = 'undo';
+        redo.dataset.toolIcon = 'redo';
+        focus.dataset.toolIcon = 'properties';
         focus.setAttribute('aria-pressed', 'false');
         function toggleFocus(on) {
             section.classList.toggle('focus-mode', on);
@@ -131,9 +134,18 @@
         const status = $(kind === 'rows' ? 'info' : 'sinfo');
         status.setAttribute('role', 'status');
         work.append(status);
+        const actionIcons = {
+            "addRow()":'add', "addShape()":'add',
+            "duplicateLast('rows')":'duplicate', "duplicateLast('shapeRows')":'duplicate',
+            "nsBusy(this,gen,'info')":'generate', "nsBusy(this,genShapes,'sinfo')":'generate',
+            "print()":'print', "savePdf()":'pdf', "savePdfShapes()":'pdf',
+            "openShapeReprint()":'reprint', "openShapeCalibration()":'calibrate'
+        };
         for (const b of actionBar.querySelectorAll('button:not([hidden])')) {
             if (b.textContent === 'Clear all') continue;
-            if (b.getAttribute('onclick')==='print()') b.onclick = () => printDesignPages(kind,b);
+            const handler = b.getAttribute('onclick');
+            if (actionIcons[handler]) b.dataset.toolIcon = actionIcons[handler];
+            if (handler === 'print()') b.onclick = () => printDesignPages(kind,b);
             tools.append(b);
         }
         entry.querySelector('h3').remove();
@@ -181,6 +193,15 @@
         }
         const paper = side.querySelector('.g');
         panes.Layout.prepend(paper);
+        const measurements = kind === 'rows'
+            ? {sw:'Sticker width',sh:'Sticker height',mg:'Margin',gp:'Gap'}
+            : {smg:'Margin',sgp:'Horizontal gap',sgpy:'Vertical gap'};
+        for (const [id,name] of Object.entries(measurements)) {
+            const source = paper.querySelector('#'+id);
+            const caption = element('span');
+            source.parentElement.firstChild.replaceWith(caption);
+            bindEditingMeasurement(source,name,caption);
+        }
         for (const id of groups[kind]) {
             const format = $('fmt-' + id);
             const fx = $('fx-' + id);
@@ -257,6 +278,7 @@
         }
         const paper = kind === 'rows' ? 'paper' : 'spaper';
         $(paper+'-custom').hidden = $(paper).value !== 'c';
+        syncEditingMeasurements();
         selected[kind] = entries(kind)[selection] || null;
         scope[kind] = selected[kind] ? 'selected' : 'all';
         if (kind === 'rows') {

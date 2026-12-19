@@ -588,14 +588,19 @@ function shapeNumberFields(row, refresh) {
 
 function renderShapes() {
     const opt = (k) => Object.keys(SH).map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${SH[x][0]}</option>`).join('');
-    $('srows').innerHTML = '<tr><th>Row<th>Shape<th>Width (mm)<th>Height (mm)<th>Quantity<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
-    <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
-    <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
+    $('srows').innerHTML = '<tr><th>Row<th>Shape<th data-bulk-measure="Width">Width (mm)<th data-bulk-measure="Height">Height (mm)<th>Quantity<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
+    <td style="width:70px"><input type="number" min="0.1" step="0.1" data-shape-measure="Width" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
+    <td style="width:70px"><input type="number" min="0.1" step="0.1" data-shape-measure="Height" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
     <td style="width:70px"><input type="number" value="${r.q}" ${r.numbering?.enabled ? 'disabled title="Set the quantity with the numbering range"' : ''} oninput="shapeRows[${i}].q=+this.value">
     <td style="width:50px"><input type="color" value="${r.fill}" oninput="shapeRows[${i}].fill=this.value">
     <td style="width:50px"><input type="color" value="${r.stroke}" oninput="shapeRows[${i}].stroke=this.value">
     <td><input value="${esc(r.text ?? '')}" ${r.numbering?.enabled ? 'disabled title="The sequence supplies the text"' : ''} style="font-family:${esc(fontStack(typography('shapeRows','sf',r.style?.sf)))}" oninput="shapeRows[${i}].text=this.value">
     <td><button onclick="shapeRows.splice(${i},1);renderShapes()">✕</button></tr>`).join('');
+    const table = $('srows');
+    for (const source of table.querySelectorAll('[data-shape-measure]')) {
+        bindEditingMeasurement(source,source.dataset.shapeMeasure);
+    }
+    syncEditingMeasurements();
 }
 $('sf').onchange = renderShapes;
 function addShape() {
@@ -1312,7 +1317,14 @@ for(const k of ['rows','shapeRows']){
   const nav=document.createElement('div');nav.className='row-nav';const sel=document.createElement('select');sel.setAttribute('aria-label','Select row');a.forEach((r,j)=>{const o=new Option('Row '+String(j+1).padStart(2,'0')+' - '+(r.n||r.text||'Untitled'),j);sel.add(o);});sel.value=String(i);sel.onchange=()=>choose(+sel.value);
   const prev=button('‹',()=>choose(i-1)),next=button('›',()=>choose(i+1));prev.setAttribute('aria-label','Previous row');next.setAttribute('aria-label','Next row');prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
   editor.dataset.row=String(i);
-  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);editor.append(label);if(k==='shapeRows'&&j===3)editor.append(shapeNumberFields(current,refresh));}}}
+  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);
+       editor.append(label);
+       if (source.dataset.shapeMeasure) {
+        const caption = document.createElement('span');
+        label.firstChild.replaceWith(caption);
+        bindEditingMeasurement(control,source.dataset.shapeMeasure,caption);
+       }
+       if(k==='shapeRows'&&j===3)editor.append(shapeNumberFields(current,refresh));}}}
   const actions=document.createElement('div');actions.className='vertical-actions';actions.append(button('+ Add row',add),button('Duplicate',()=>{if(!current)return;a.push(JSON.parse(JSON.stringify(current)));choose(a.length-1);refresh();}),button('Delete',async()=>{if(i<0||!(await nsConfirm('Delete this row?')))return;a.splice(i,1);current=a[Math.min(i,a.length-1)];if(current)choose(a.indexOf(current));else (k==='rows'?renderRows:renderShapes)();refresh();window.dispatchEvent(new Event('ns-edit-completed'));}));editor.append(actions,button('Open bulk editor',open));
  }
  const old=k==='rows'?renderRows:renderShapes;const wrapped=function(){old();draw();};if(k==='rows')renderRows=wrapped;else renderShapes=wrapped;
@@ -1342,7 +1354,13 @@ function nsCanvasFx(ctx,f,k,draw){f=f||{};for(const type of ['shadow','glow'])if
 for(const key of ['name','other','shape']){const host=$('fmt-'+key),d=document.createElement('details');d.innerHTML='<summary>Shadow & glow effects</summary><label><input type="checkbox" data-fx="shadow"> Drop shadow</label><label>Shadow colour <input type="color" data-fx="shadowColor" value="#555555"></label><label><input type="checkbox" data-fx="glow"> Outer glow</label><label>Glow colour <input type="color" data-fx="glowColor" value="#ffffff"></label><label>Blur <input type="number" data-fx="blur" min="0" max="30" value="4"></label>';d.id='fx-'+key;host.append(d);d.onchange=e=>{const a=e.target;if(a.dataset.fx)changeFormat(key,a.dataset.fx,a.type==='checkbox'?a.checked:a.type==='number'?Math.max(0,Math.min(30,+a.value)):a.value);};}
 const nsOldSync=syncScope;syncScope=function(k){nsOldSync(k);for(const key of groups[k]){const f=(scope[k]==='selected'?selected[k]?.style?.[key]:null)||formatState[key];$('fx-'+key).querySelectorAll('[data-fx]').forEach(a=>{const v=f[a.dataset.fx];if(a.type==='checkbox')a.checked=!!v;else a.value=v??(a.dataset.fx==='blur'?4:a.dataset.fx==='glowColor'?'#ffffff':'#555555');});}};
 function nsRatio(){return designs.find(d=>d.id===(selected.rows?.d??rows[0]?.d))?.config?.aspect||null;}
-for(const id of ['sw','sh'])$(id).addEventListener('input',()=>{const a=nsRatio();if(!$('ratioLock').checked||!a||+$(id).value<=0)return;$(id==='sw'?'sh':'sw').value=(id==='sw'?+$(id).value/a:+$(id).value*a).toFixed(2);});
+for (const id of ['sw','sh']) $(id).addEventListener('input',()=>{
+    const ratio = nsRatio(), size = +$(id).value;
+    if (!$('ratioLock').checked || !ratio || size<=0) return;
+    const linked = $(id==='sw'?'sh':'sw');
+    linked.value = (id==='sw' ? size/ratio : size*ratio).toFixed(2);
+    linked.dispatchEvent(new Event('ns-measurement-sync'));
+});
 
 /* The selected content row supplies the safe area and optional lines. */
 function nsLayoutEditor() {
