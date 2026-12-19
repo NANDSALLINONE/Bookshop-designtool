@@ -626,3 +626,17 @@
     }
     #ns-design-print .page:last-of-type {break-after: auto; page-break-after: auto}
 }
+
+@media screen {
+    .editing-guide-viewport svg {position: absolute; inset: 0}
+    .editing-grid-lines {fill: none; stroke: #6784a6; stroke-opacity: .48; stroke-width: .8}
+    .editing-guide-viewport line.editing-snap-mark {stroke: #bc217c; stroke-width: 1.5; stroke-dasharray: none}
+    .editor-actions button[aria-pressed=true] {background: #eee9ff; border-color: #a58ee9; color: #312071}
+    .editing-snap-settings {
+        margin: 0 0 12px;
+        padding: 8px 10px 0;
+        border: 1px solid var(--bd);
+        border-radius: 9px;
+    }
+    .editing-snap-settings legend {padding: 0 5px; font-weight: 650}
+}

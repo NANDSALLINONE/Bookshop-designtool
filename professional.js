@@ -433,33 +433,49 @@
             if (!row) return null;
             const page = item.parentElement;
             const pageRect = page.getBoundingClientRect();
+            const pageWidth = parseFloat(page.style.width), pageHeight = parseFloat(page.style.height);
+            const mmX = pageWidth/pageRect.width, mmY = pageHeight/pageRect.height;
+            const pageIndex = [...editor.box.children].indexOf(page);
+            const minY = shapes && $('shape-show-ruler').checked ? +$('smg').value+shapeRulerHeight : 0;
             if (shapes) return {
-                row, x:parseFloat(item.style.left),y:parseFloat(item.style.top),w:+row.w,h:+row.h,
-                unitX:parseFloat(page.style.width)/pageRect.width,unitY:parseFloat(page.style.height)/pageRect.height,
-                maxX:parseFloat(page.style.width),maxY:parseFloat(page.style.height),min:1
+                row, pageIndex, x:parseFloat(item.style.left),y:parseFloat(item.style.top),w:+row.w,h:+row.h,
+                unitX:mmX,unitY:mmY,minY,maxX:pageWidth,maxY:pageHeight,min:1,
+                pageAxes:{
+                    x:{origin:0,mmPerUnit:1,mmPerPixel:mmX,min:0,max:pageWidth},
+                    y:{origin:0,mmPerUnit:1,mmPerPixel:mmY,min:minY,max:pageHeight}
+                }
             };
             const parent = item.getBoundingClientRect();
             const text = item.querySelector('.t').getBoundingClientRect();
+            const border = getComputedStyle(item);
             const {w,h} = item._artwork;
-            const width=parent.width*w/parseFloat(item.style.width);
-            const height=parent.height*h/parseFloat(item.style.height);
+            const width = w/mmX, height = h/mmY;
+            // Absolutely positioned text uses the inside edge of the artwork border.
+            const x0 = parent.left+(parent.width-width)/2+parseFloat(border.borderLeftWidth)/(MM*mmX);
+            const y0 = parent.top+(parent.height-height)/2+parseFloat(border.borderTopWidth)/(MM*mmY);
             return {
-                row,x:clamp((text.left-parent.left-(parent.width-width)/2)/width*100,0,99),
-                y:clamp((text.top-parent.top-(parent.height-height)/2)/height*100,0,99),
+                row,pageIndex,x:clamp((text.left-x0)/width*100,0,99),
+                y:clamp((text.top-y0)/height*100,0,99),
                 w:clamp(text.width/width*100,1,100),h:clamp(text.height/height*100,1,100),
-                unitX:100/width,unitY:100/height,maxX:100,maxY:100,min:4
+                unitX:100/width,unitY:100/height,minY:0,maxX:100,maxY:100,min:4,
+                pageAxes:{
+                    x:{origin:(x0-pageRect.left)*mmX,mmPerUnit:w/100,mmPerPixel:mmX,min:0,max:100},
+                    y:{origin:(y0-pageRect.top)*mmY,mmPerUnit:h/100,mmPerPixel:mmY,min:0,max:100}
+                }
             };
         }
-        function update(model, dx, dy, resize) {
-            let {x,y,w,h,maxX,maxY,min}=model;
+        function update(model, dx, dy, resize, pointerEvent) {
+            let {x,y,w,h,minY,maxX,maxY,min}=model;
             if (resize) {
                 w=clamp(w+dx,min,maxX-x);
                 h=clamp(h+dy,min,maxY-y);
             } else {
                 x=clamp(x+dx,0,maxX-w);
-                y=clamp(y+dy,0,maxY-h);
+                y=clamp(y+dy,minY,maxY-h);
             }
-            return {x:round(x),y:round(y),w:round(w),h:round(h)};
+            const geometry = {x,y,w,h};
+            if (pointerEvent) editor.alignCanvasDrag(model,geometry,resize,pointerEvent.altKey);
+            return Object.fromEntries(Object.entries(geometry).map(([key,value])=>[key,round(value)]));
         }
         function commit(geometry, model, resize) {
             capture();
@@ -503,7 +519,7 @@
             if (!drag || e.pointerId!==drag.pointer) return;
             const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
             if (!drag.next && Math.hypot(dx,dy)<3) return;
-            drag.next=update(drag.model,dx*drag.model.unitX,dy*drag.model.unitY,drag.resize);
+            drag.next=update(drag.model,dx*drag.model.unitX,dy*drag.model.unitY,drag.resize,e);
             const next=drag.next;
             const zoom=item.parentElement.getBoundingClientRect().width/item.parentElement.offsetWidth;
             layer.style.transform='translate('+((next.x-drag.model.x)/drag.model.unitX/zoom)+'px,'+((next.y-drag.model.y)/drag.model.unitY/zoom)+'px)';
@@ -516,8 +532,12 @@
             drag=null;
             editor.box.classList.remove('dragging');
             layer.style.transform='';
-            if (e.type==='pointerup' && gesture.next && item?.isConnected) commit(gesture.next,gesture.model,gesture.resize);
-            else drawFrame();
+            if (e.type==='pointerup' && gesture.next && item?.isConnected) {
+                const m = gesture.model;
+                const result = update(m,(e.clientX-gesture.x)*m.unitX,(e.clientY-gesture.y)*m.unitY,gesture.resize,e);
+                commit(result,m,gesture.resize);
+            } else drawFrame();
+            editor.clearCanvasSnap();
             const line = e.type === 'pointerup' && !gesture.next && gesture.textLine;
             if (line && lastTextClick?.line === line && e.timeStamp - lastTextClick.time < 450) {
                 lastTextClick = null;

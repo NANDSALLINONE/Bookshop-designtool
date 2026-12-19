@@ -4,11 +4,12 @@
     const changeEvent = 'ns-editing-guides-changed';
     const guideStore = new Map();
     const preferenceKey = 'ns.editing-rulers.v1';
-    let preferences = {rulers:true,guides:true};
+    const preferences = {rulers:true,guides:true,grid:false,snap:false,snapGuides:true,snapGrid:true,gridSpacing:10};
+    const validSpacing = value => Number.isFinite(value) && value>=1 && value<=100;
     try {
         const stored = JSON.parse(localStorage.getItem(preferenceKey));
         for (const key of Object.keys(preferences)) {
-            if (typeof stored?.[key] === 'boolean') preferences[key] = stored[key];
+            if (key==='gridSpacing' ? validSpacing(stored?.[key]) : typeof stored?.[key]==='boolean') preferences[key] = stored[key];
         }
     } catch { /* The editor still works when local storage is unavailable. */ }
 
@@ -51,7 +52,8 @@
     }
     const number = value => Math.round(value*100)/100;
 
-    window.attachEditingRulers = ({box,actions,kind}) => {
+    window.attachEditingRulers = editor => {
+        const {box,actions,kind} = editor;
         const work = box.parentElement;
         const product = () => kind==='shapeRows' ? 'shapes' : mode;
         const overlay = create('div','editing-ruler-overlay');
@@ -59,7 +61,16 @@
         const corner = create('div','editing-ruler-corner','mm');
         const viewport = create('div','editing-guide-viewport');
         const guideSvg = svgElement('svg',{'aria-hidden':'true'});
-        viewport.append(guideSvg);
+        const gridSvg = svgElement('svg',{'aria-hidden':'true',class:'editing-grid-layer'});
+        const patternId = box.id+'-editing-grid';
+        const defs = svgElement('defs',{});
+        const pattern = svgElement('pattern',{id:patternId,patternUnits:'userSpaceOnUse'});
+        const gridPath = svgElement('path',{class:'editing-grid-lines'});
+        pattern.append(gridPath);
+        defs.append(pattern);
+        const gridRect = svgElement('rect',{fill:`url(#${patternId})`});
+        gridSvg.append(defs,gridRect);
+        viewport.append(gridSvg,guideSvg);
         const rulers = {};
         for (const axis of ['x','y']) {
             const rail = create('div','editing-ruler editing-ruler-'+axis);
@@ -78,8 +89,57 @@
         const toggle = button('Hide rulers',()=>setPreference('rulers',!preferences.rulers));
         const manage = button('Guides',openGuideDialog);
         actions.insertBefore(toggle,actions.children[3] || null);
-        toggle.after(manage);
-        let frame=0, drag=null;
+        const gridToggle = button('Show grid',()=>setPreference('grid',!preferences.grid));
+        const snapToggle = button('Snap off',()=>setPreference('snap',!preferences.snap));
+        snapToggle.title = 'Adjust snap targets and grid spacing in Guides';
+        toggle.after(gridToggle,snapToggle,manage);
+        let frame=0, drag=null, snapMarks=[];
+
+        function snapAxis(axis, position, extent, bounds, transform, resize, activeGuides) {
+            const {origin,mmPerUnit,mmPerPixel} = transform;
+            const range = mmPerPixel*7;
+            const offsets = resize ? [0] : [0,extent/2,extent];
+            function closest(targetAt) {
+                let best;
+                for (const offset of offsets) {
+                    const mm = origin+(position+offset)*mmPerUnit;
+                    for (const target of targetAt(mm)) {
+                        const distance = Math.abs(target-mm);
+                        const next = position+(target-mm)/mmPerUnit;
+                        if (distance>range || next<bounds[0]-0.000001 || next>bounds[1]+0.000001) continue;
+                        if (!best || distance<best.distance) best = {next,distance,axis,mm:target};
+                    }
+                }
+                return best;
+            }
+            const guidesOnAxis = activeGuides.filter(guide=>guide.axis===axis).map(guide=>guide.mm);
+            const guide = preferences.snapGuides ? closest(()=>guidesOnAxis) : null;
+            return guide || (preferences.snapGrid ? closest(mm=>{
+                const step = preferences.gridSpacing;
+                return [Math.floor(mm/step)*step,Math.ceil(mm/step)*step];
+            }) : null);
+        }
+        editor.alignCanvasDrag = (model, geometry, resize, bypass) => {
+            snapMarks = [];
+            if (!bypass && preferences.snap) {
+                const pageGuides = guides(product()).filter(guide=>guide.page===model.pageIndex);
+                for (const [axis,dimension] of [['x','w'],['y','h']]) {
+                    const map = model.pageAxes[axis];
+                    const position = geometry[axis]+(resize ? geometry[dimension] : 0);
+                    const bounds = resize ? [geometry[axis]+model.min,map.max] : [map.min,map.max-geometry[dimension]];
+                    const snapped = snapAxis(axis,position,geometry[dimension],bounds,map,resize,pageGuides);
+                    if (!snapped) continue;
+                    if (resize) geometry[dimension] = snapped.next-geometry[axis];
+                    else geometry[axis] = snapped.next;
+                    snapMarks.push(snapped);
+                }
+            }
+            schedule();
+        };
+        editor.clearCanvasSnap = () => {
+            snapMarks = [];
+            schedule();
+        };
 
         function measure() {
             const pages = Array.from(box.children).filter(child=>child.classList.contains('page'));
@@ -120,6 +180,17 @@
             }
             ticks.prepend(svgElement('path',{d:strokes}));
         }
+        function drawGrid(g) {
+            gridSvg.toggleAttribute('hidden',!preferences.grid);
+            if (!preferences.grid) return;
+            const sx = g.sx*preferences.gridSpacing;
+            const sy = g.sy*preferences.gridSpacing;
+            for (const [key,value] of Object.entries({x:g.x,y:g.y,width:sx,height:sy})) pattern.setAttribute(key,value);
+            gridPath.setAttribute('d',`M0 ${sy}V0H${sx}`);
+            for (const [key,value] of Object.entries({x:g.x,y:g.y,width:g.width*g.sx,height:g.height*g.sy})) {
+                gridRect.setAttribute(key,value);
+            }
+        }
         function drawGuides(g) {
             guideSvg.replaceChildren();
             rulers.x.rail.querySelectorAll('.editing-guide-marker').forEach(marker=>marker.remove());
@@ -145,6 +216,13 @@
                     rulers[guide.axis].rail.append(marker);
                 }
             }
+            for (const {axis,mm} of snapMarks) {
+                const vertical = axis==='x';
+                const pos = vertical ? g.x+g.sx*mm : g.y+g.sy*mm;
+                guideSvg.append(svgElement('line',vertical
+                    ? {x1:pos,x2:pos,y1:g.y,y2:g.y+g.height*g.sy,class:'editing-snap-mark'}
+                    : {x1:g.x,x2:g.x+g.width*g.sx,y1:pos,y2:pos,class:'editing-snap-mark'}));
+            }
         }
         function render() {
             frame = 0;
@@ -152,7 +230,11 @@
             work.classList.toggle('has-editing-rulers',preferences.rulers && hasPage);
             toggle.textContent = preferences.rulers ? 'Hide rulers' : 'Show rulers';
             toggle.setAttribute('aria-label',toggle.textContent);
-            overlay.hidden = !hasPage || (!preferences.rulers && !preferences.guides);
+            gridToggle.textContent = preferences.grid ? 'Hide grid' : 'Show grid';
+            snapToggle.textContent = preferences.snap ? 'Snap on' : 'Snap off';
+            gridToggle.setAttribute('aria-pressed',String(preferences.grid));
+            snapToggle.setAttribute('aria-pressed',String(preferences.snap));
+            overlay.hidden = !hasPage || (!preferences.rulers && !preferences.guides && !preferences.grid && !snapMarks.length);
             if (overlay.hidden) {
                 guideSvg.replaceChildren();
                 return;
@@ -174,6 +256,7 @@
                 drawTicks('x',g.x,g.sx,g.width,g.viewWidth);
                 drawTicks('y',g.y,g.sy,g.height,g.viewHeight);
             }
+            drawGrid(g);
             drawGuides(g);
         }
         function startDrag(event, railAxis) {
@@ -223,6 +306,12 @@
             heading.id = box.id+'-guide-title';
             dialog.setAttribute('aria-labelledby',heading.id);
             const form = create('form','editing-guide-form');
+            const snapping = create('fieldset','editing-snap-settings');
+            snapping.innerHTML = `<legend>Grid and snapping</legend>
+                <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGuides"> Snap to guides</label>
+                <label class="editing-guide-visibility"><input type="checkbox" data-preference="snapGrid"> Snap to grid</label>
+                <label class="studio-field">Grid spacing (mm)<input type="number" min="1" max="100" step="0.1" data-grid-spacing></label>
+                <p class="studio-help">Turn on Snap in the toolbar. Selected targets remain active when hidden. Hold Alt while dragging to move freely.</p>`;
             form.innerHTML = `<p class="studio-help">Drag from the top ruler for a horizontal guide, or from the left ruler for a vertical guide. Drag a blue ruler marker to move its guide.</p>
                 <label class="editing-guide-visibility"><input type="checkbox" data-show-guides> Show guides</label>
                 <div class="editing-guide-fields">
@@ -235,7 +324,17 @@
             const list = create('ul','editing-guide-list');
             const footer = create('div','studio-dialog-actions');
             footer.append(button('Close',()=>dialog.close()));
-            dialog.append(heading,form,status,list,footer);
+            dialog.append(heading,snapping,form,status,list,footer);
+            const targets = [...snapping.querySelectorAll('[data-preference]')];
+            for (const target of targets) target.onchange = ()=>setPreference(target.dataset.preference,target.checked);
+            const spacing = snapping.querySelector('[data-grid-spacing]');
+            spacing.onchange = ()=>{
+                if (!spacing.reportValidity() || !validSpacing(spacing.valueAsNumber)) {
+                    spacing.value = preferences.gridSpacing;
+                    return;
+                }
+                setPreference('gridSpacing',spacing.valueAsNumber);
+            };
             work.append(dialog);
             const axis = form.elements.axis, position = form.elements.position;
             const visibility = form.querySelector('[data-show-guides]');
@@ -259,6 +358,8 @@
             };
             function update() {
                 visibility.checked = preferences.guides;
+                for (const target of targets) target.checked = preferences[target.dataset.preference];
+                spacing.value = preferences.gridSpacing;
                 const page = measure();
                 const rows = guides(product()).filter(guide=>guide.page===page?.index);
                 status.textContent = page ? `Page ${page.index+1} · ${rows.length} ${rows.length===1?'guide':'guides'}` : 'Generate a page to add guides.';
