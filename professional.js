@@ -133,10 +133,7 @@
         work.append(status);
         for (const b of actionBar.querySelectorAll('button:not([hidden])')) {
             if (b.textContent === 'Clear all') continue;
-            if (b.textContent === 'Print / PDF') b.onclick = () => {
-                if (!(kind === 'rows' ? gen() : genShapes())) return;
-                window.print();
-            };
+            if (b.getAttribute('onclick')==='print()') b.onclick = () => printDesignPages(kind,b);
             tools.append(b);
         }
         entry.querySelector('h3').remove();
@@ -204,7 +201,7 @@
             ? 'Select a text area to move or resize it.'
             : 'Drag a shape to position that copy. Resize changes all copies of its row.');
         work.querySelector('.zoom-bar').append(tip);
-        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus, changeFonts};
+        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus, changeFonts, actions:tools};
         editors[view] = editor;
         return editor;
     }
@@ -240,6 +237,7 @@
         }));
         return structuredClone({
             rows: entries(kind), defaults: defaults[kind],
+            guides: snapshotEditingGuides(kind==='rows'?mode:'shapes'),
             format: Object.fromEntries(groups[kind].map(id => [id,formatState[id]])),
             controls: values
         });
@@ -248,7 +246,8 @@
         const data = structuredClone(state);
         if (kind === 'rows') rows = data.rows;
         else shapeRows = data.rows;
-        defaults[kind] = data.defaults;
+        restoreTypography(kind,data.defaults,data.controls);
+        restoreEditingGuides(kind==='rows'?mode:'shapes',data.guides);
         Object.assign(formatState, data.format);
         for (const [id, value] of Object.entries(data.controls)) {
             const e = $(id);
@@ -561,6 +560,9 @@
         editor.box.parentElement.querySelector('.zoom-bar').addEventListener('click',()=>requestAnimationFrame(drawFrame));
         editor.box.addEventListener('ns-preview-layout',()=>{if(!drag)drawFrame();});
     }
-    Object.values(editors).forEach(setupCanvas);
+    Object.values(editors).forEach(editor=>{
+        setupCanvas(editor);
+        attachEditingRulers(editor);
+    });
     enhanceStudioEditor(editors.des, {element, button, capture});
 })();

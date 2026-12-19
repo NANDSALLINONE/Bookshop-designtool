@@ -516,3 +516,113 @@
 @media print {
     .shape-print-dialog {display: none !important}
 }
+
+@media screen {
+    .work-area:has(>.editing-ruler-overlay) {
+        position: relative;
+        --editing-ruler-width: 34px;
+        --editing-ruler-height: 23px;
+    }
+    .work-area.has-editing-rulers>.pages {
+        margin-left: var(--editing-ruler-width);
+        margin-top: var(--editing-ruler-height);
+    }
+    .work-area:has(>.editing-ruler-overlay)>.pages>.page {animation: none}
+    .editing-ruler-overlay {
+        position: absolute;
+        z-index: 5;
+        pointer-events: none;
+        color: #2c3e5d;
+    }
+    .editing-ruler, .editing-ruler-corner {
+        position: absolute;
+        overflow: hidden;
+        background: #f1f5fb;
+    }
+    .editing-ruler {pointer-events: auto; touch-action: none; user-select: none}
+    .editing-ruler-x {
+        inset: 0 0 auto var(--editing-ruler-width);
+        height: var(--editing-ruler-height);
+        border-bottom: 1px solid #a0b0c9;
+        cursor: ns-resize;
+    }
+    .editing-ruler-y {
+        inset: var(--editing-ruler-height) auto 0 0;
+        width: var(--editing-ruler-width);
+        border-right: 1px solid #a0b0c9;
+        cursor: ew-resize;
+    }
+    .editing-ruler-corner {
+        inset: 0 auto auto 0;
+        width: var(--editing-ruler-width);
+        height: var(--editing-ruler-height);
+        display: grid;
+        place-items: center;
+        border: solid #a0b0c9;
+        border-width: 0 1px 1px 0;
+        font-size: 10px;
+        font-weight: 650;
+    }
+    .editing-ruler svg, .editing-guide-viewport svg {display: block; width: 100%; height: 100%}
+    .editing-ruler path {fill: none; stroke: #7d92af; stroke-width: 1}
+    .editing-ruler text {fill: currentColor; font: 9px system-ui,sans-serif}
+    .editing-guide-viewport {
+        position: absolute;
+        inset: var(--editing-ruler-height) 0 0 var(--editing-ruler-width);
+        overflow: hidden;
+    }
+    .editing-guide-viewport line {stroke: #008ac1; stroke-width: 1; stroke-dasharray: 5 2}
+    .editing-ruler-overlay.rulers-hidden {
+        --editing-ruler-width: 0px;
+        --editing-ruler-height: 0px;
+    }
+    .rulers-hidden>:is(.editing-ruler,.editing-ruler-corner) {display: none}
+    .editing-guide-marker {position: absolute; width: 10px; height: 10px; background: #008ac1}
+    .editing-ruler-x .editing-guide-marker {
+        bottom: 0;
+        transform: translateX(-50%);
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+        cursor: ew-resize;
+    }
+    .editing-ruler-y .editing-guide-marker {
+        right: 0;
+        transform: translateY(-50%);
+        clip-path: polygon(0 0, 100% 50%, 0 100%);
+        cursor: ns-resize;
+    }
+    .editing-guide-fields {display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 9px}
+    .editing-guide-visibility {display: flex; align-items: center; gap: 6px; margin-bottom: 9px}
+    .editing-guide-list {display: grid; gap: 4px; list-style: none; padding: 0; margin: 0}
+    .editing-guide-list li {display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: end}
+    .editing-guide-list li .studio-field {margin: 0}
+}
+@media print {
+    .editing-ruler-overlay,.editing-guides-dialog {display: none !important}
+}
+
+@media screen {
+    #ns-design-print {
+        position: fixed;
+        top: 0;
+        left: -100000px;
+        width: max-content;
+        visibility: hidden;
+        pointer-events: none;
+    }
+}
+@media print {
+    #ns-design-print {display: none}
+    body.ns-design-printing > :not(#ns-design-print) {display: none !important}
+    body.ns-design-printing > #ns-design-print {display: block}
+    #ns-design-print .page {
+        display: block;
+        margin: 0;
+        box-shadow: none;
+        animation: none;
+        zoom: 1;
+        break-after: page;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    #ns-design-print .page:last-of-type {break-after: auto; page-break-after: auto}
+}

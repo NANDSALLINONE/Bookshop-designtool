@@ -71,16 +71,7 @@ async function loadAll() {
             fontLoadErrors.add(f.name);
         }
     }));
-    const choices = new Map(BASE);
-    for (const f of fonts) choices.set(f.name, f.kind);
-    for (const select of document.querySelectorAll('.fs')) {
-        const current = select.value;
-        select.replaceChildren(...Array.from(choices, ([name, kind]) => {
-            const status = fontLoadErrors.has(name) ? ' · uploaded file unavailable' : '';
-            return new Option(`${name} (${kind})${status}`, name);
-        }));
-        if (choices.has(current)) select.value = current;
-    }
+    populateFontMenus();
     for (const status of document.querySelectorAll('.font-catalog-status')) {
         status.hidden = !fontResult.error;
         status.textContent = fontResult.error ? 'Uploaded fonts could not be listed. Built-in fonts are available.' : '';
@@ -110,11 +101,61 @@ function fontStack(family) {
     const fallbacks = '"Noto Sans Sinhala", "Iskoola Pota", "Nirmala UI", "Sinhala Sangam MN", sans-serif';
     return family ? `${JSON.stringify(family)}, ${fallbacks}` : fallbacks;
 }
+function fontChoices() {
+    const choices = new Map(BASE);
+    for (const font of fonts) choices.set(font.name,font.kind);
+    return Array.from(choices,([name,kind]) => [
+        name, `${name} (${kind})`+(fontLoadErrors.has(name) ? ' · uploaded file unavailable' : '')
+    ]);
+}
+function selectFontValue(select,value) {
+    select.querySelectorAll('[data-saved-font]').forEach(option=>option.remove());
+    if (![...select.options].some(option=>option.value===value)) {
+        const option = new Option(value+' (unavailable)',value);
+        option.dataset.savedFont = '';
+        select.add(option);
+    }
+    select.value = value;
+}
+function populateFontMenus() {
+    const options = fontChoices();
+    for (const select of document.querySelectorAll('.fs')) {
+        const value = select.value || BASE[0][0];
+        select.replaceChildren(...options.map(([name,label])=>new Option(label,name)));
+        selectFontValue(select,value);
+    }
+}
+function validTypography(id,value) {
+    if (id.startsWith('f') || id==='sf') return typeof value==='string' && Boolean(value.trim());
+    return (typeof value==='number' || (typeof value==='string' && value.trim())) &&
+        Number.isFinite(+value) && +value>0;
+}
+function defaultTypography(id) {
+    switch (id) {
+        case 's1': return mode==='cover' ? 36 : 20;
+        case 's2': return mode==='cover' ? 22 : 14;
+        case 'sfs': return 12;
+        default: return BASE[0][0];
+    }
+}
+function typography(kind,id,override) {
+    if (validTypography(id,override)) return override;
+    const value = defaults[kind][id];
+    return validTypography(id,value) ? value : defaultTypography(id);
+}
+function restoreTypography(kind, saved, controls = {}) {
+    defaults[kind] = {...saved};
+    for (const id of fields[kind]) {
+        if (!validTypography(id,defaults[kind][id]) && validTypography(id,controls[id])) {
+            defaults[kind][id] = controls[id];
+        }
+    }
+}
 /* ---------- rows ---------- */
 function stickerLineFont(row, key) {
     const group = key === 'n' ? 'f1' : 'f2';
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
-        row.style?.[group] || defaults.rows[group] || $(group).value || 'Iskoola Pota';
+        typography('rows',group,row.style?.[group]);
 }
 function renderRows() {
     $('rows').innerHTML = heads() +
@@ -219,12 +260,11 @@ function buildSheet(box, o) {
                 key: 'extra:' + index,
                 group: 'other'
             }))).filter(line => String(line.text ?? '').trim());
-            if (L.length || (mode === 'cover' && designs.some(d => d.id === r.d && d.product === 'cover')))
+            if (L.length || designs.some(d => d.id===r.d && (d.config?.original || (mode==='cover' && d.product==='cover'))))
                 for (let i = 0; i < (r.q || 1); i++)
                     items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row });
         });
     const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
-    const f1 = defaults.rows.f1 || $('f1').value, f2 = defaults.rows.f2 || $('f2').value, s1 = o.s1 ?? +(defaults.rows.s1 || $('s1').value), s2 = o.s2 ?? +(defaults.rows.s2 || $('s2').value);
     box.innerHTML = '';
     let pg;
     items.forEach(({ L, d, style, row }, i) => {
@@ -236,7 +276,8 @@ function buildSheet(box, o) {
         }
         const k = i % per;
         const cfg = designs.find(x => x.id === d)?.config;
-        const s = sticker(cfg, L, w, h, style?.f1 || f1, style?.f2 || f2, style?.s1 || s1, style?.s2 || s2, style);
+        const s = sticker(cfg,L,w,h,typography('rows','f1',style?.f1),typography('rows','f2',style?.f2),
+            typography('rows','s1',style?.s1 ?? o.s1),typography('rows','s2',style?.s2 ?? o.s2),style);
         s._cfg = cfg || {};
         if (row !== undefined) s.dataset.row = row;
         s.style.left = (ox + (k % cols) * (w + g)) + 'mm';
@@ -543,14 +584,13 @@ function shapeNumberFields(row, refresh) {
 
 function renderShapes() {
     const opt = (k) => Object.keys(SH).map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${SH[x][0]}</option>`).join('');
-    const ff = $('sf').value || 'Iskoola Pota';
     $('srows').innerHTML = '<tr><th>Row<th>Shape<th>Width (mm)<th>Height (mm)<th>Quantity<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
     <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
     <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
     <td style="width:70px"><input type="number" value="${r.q}" ${r.numbering?.enabled ? 'disabled title="Set the quantity with the numbering range"' : ''} oninput="shapeRows[${i}].q=+this.value">
     <td style="width:50px"><input type="color" value="${r.fill}" oninput="shapeRows[${i}].fill=this.value">
     <td style="width:50px"><input type="color" value="${r.stroke}" oninput="shapeRows[${i}].stroke=this.value">
-    <td><input value="${esc(r.text ?? '')}" ${r.numbering?.enabled ? 'disabled title="The sequence supplies the text"' : ''} style="font-family:${esc(fontStack(r.style?.sf || defaults.shapeRows.sf || ff))}" oninput="shapeRows[${i}].text=this.value">
+    <td><input value="${esc(r.text ?? '')}" ${r.numbering?.enabled ? 'disabled title="The sequence supplies the text"' : ''} style="font-family:${esc(fontStack(typography('shapeRows','sf',r.style?.sf)))}" oninput="shapeRows[${i}].text=this.value">
     <td><button onclick="shapeRows.splice(${i},1);renderShapes()">✕</button></tr>`).join('');
 }
 $('sf').onchange = renderShapes;
@@ -590,7 +630,7 @@ function shapeOutputSettings() {
     return {
         pw, ph, margin:+$('smg').value, gapX:+$('sgp').value, gapY:+$('sgpy').value,
         cutMarks:$('shape-cut-marks').checked, ruler:$('shape-show-ruler').checked,
-        font:defaults.shapeRows.sf || $('sf').value, size:defaults.shapeRows.sfs || +$('sfs').value
+        font:typography('shapeRows','sf'), size:typography('shapeRows','sfs')
     };
 }
 function validShapeOutput({pw,ph,margin,gapX,gapY,ruler}) {
@@ -649,7 +689,8 @@ function buildShapes(box, {settings = shapeOutputSettings(), reprint} = {}) {
             rowH = 0;
         }
         if (y+h>ph-margin+0.01 && y>top) newPage();
-        const el = shapeEl(r,r.style?.sf || font,r.style?.sfs || size,text);
+        const el = shapeEl(r,validTypography('sf',r.style?.sf) ? r.style.sf : font,
+            validTypography('sfs',r.style?.sfs) ? r.style.sfs : size,text);
         el.dataset.row = row;
         el.dataset.copy = copy;
         const place = reprint ? null : r.positions?.[copy];
@@ -1143,7 +1184,7 @@ function designPdf(id) {
     const o = {
         paper: paperSize('paper', 'ori'), design: id, sample: !hasText ? (cover ? COVER_SAMPLE : SAMPLE) : null,
         fp: cover ? true : same ? $('fp').checked : false,
-        s1: same ? +defaults.rows.s1 : cover ? 36 : 20, s2: same ? +defaults.rows.s2 : cover ? 22 : 14,
+        s1: same ? typography('rows','s1') : cover ? 36 : 20, s2: same ? typography('rows','s2') : cover ? 22 : 14,
     };
     exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`);
 }
@@ -1170,12 +1211,16 @@ function syncScope(k){
  $(k+'-scope').closest('.scope-panel').querySelector('button').disabled=scope[k]!=='selected';
  $(k+'-status').textContent=scope[k]==='all'?'Editing all rows':'Editing row '+(entries(k).indexOf(selected[k])+1);
  const st=scope[k]==='selected'?selected[k]?.style||{}:{};
- fields[k].forEach(id=>{if(defaults[k][id]!==undefined)$(id).value=st[id]??defaults[k][id];});
- groups[k].forEach(key=>{const f=st[key]||formatState[key],bar=$('fmt-'+key);bar.querySelectorAll('button[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',f[b.title]));bar.querySelector('input').value=f.color;bar.querySelector('select').value=f.align;});
+ for (const id of fields[k]) {
+    const control = $(id), value = typography(k,id,st[id]);
+    if (control.tagName==='SELECT') selectFontValue(control,value);
+    else control.value = value;
+ }
+ groups[k].forEach(key=>{const f=st[key]||formatState[key],bar=$('fmt-'+key).querySelector('.fmtbar');bar.querySelectorAll('button[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',f[b.title]));bar.querySelector('input').value=f.color;bar.querySelector('select').value=f.align;});
  if(k==='rows')paintLineFontControls();
 }
 function lineFontChoices(value, defaultLabel) {
-    const choices = [['', defaultLabel], ...Array.from($('f1').options, option => [option.value, option.text])];
+    const choices = [['',defaultLabel],...fontChoices()];
     if (value && !choices.some(([name]) => name === value)) {
         choices.push([value, value + ' (unavailable)']);
     }
@@ -1213,13 +1258,14 @@ function updateStickerLineFont(key, value) {
 }
 function selectRow(k,i){selected[k]=entries(k)[i];scope[k]='selected';syncScope(k);k==='rows'?renderRows():renderShapes();}
 function changeScope(k,v){if(v==='selected'&&!entries(k).includes(selected[k]))selected[k]=entries(k)[0];scope[k]=v;syncScope(k);k==='rows'?renderRows():renderShapes();}
-function updateRowField(k,id){const v=$(id).value;if(scope[k]==='selected'&&selected[k]){(selected[k].style??={})[id]=v;}else{defaults[k][id]=v;entries(k).forEach(r=>{if(r.style)delete r.style[id];});}syncScope(k);k==='rows'?renderRows():renderShapes();refreshFormatting(k==='rows'?'name':'shape');}
+function updateRowField(k,id){const v=$(id).value;if(!validTypography(id,v)){syncScope(k);return;}if(scope[k]==='selected'&&selected[k]){(selected[k].style??={})[id]=v;}else{defaults[k][id]=v;entries(k).forEach(r=>{if(r.style)delete r.style[id];});}syncScope(k);k==='rows'?renderRows():renderShapes();refreshFormatting(k==='rows'?'name':'shape');}
 function changeFormat(key,prop,v){const k=key==='shape'?'shapeRows':'rows';if(scope[k]==='selected'&&selected[k]){const st=selected[k].style??={};(st[key]??={...formatState[key]})[prop]=v;}else{formatState[key][prop]=v;entries(k).forEach(r=>{if(r.style?.[key])r.style[key][prop]=v;});}syncScope(k);refreshFormatting(key);}
 function resetRowStyle(k){if(scope[k]!=='selected'||!selected[k])return;delete selected[k].style;syncScope(k);k==='rows'?renderRows():renderShapes();refreshFormatting(k==='rows'?'name':'shape');}
-for(const k of Object.keys(fields)){fields[k].forEach(id=>{if($(id).value)defaults[k][id]=$(id).value;$(id).onchange=()=>updateRowField(k,id);});}
+populateFontMenus();
+for(const k of Object.keys(fields))for(const id of fields[k])$(id).onchange=()=>updateRowField(k,id);
 const originalRenderRows=renderRows,originalRenderShapes=renderShapes;
-renderRows=function(){for(const id of fields.rows)if(!defaults.rows[id]&&$(id).value)defaults.rows[id]=$(id).value;syncScope('rows');originalRenderRows();};
-renderShapes=function(){for(const id of fields.shapeRows)if(!defaults.shapeRows[id]&&$(id).value)defaults.shapeRows[id]=$(id).value;syncScope('shapeRows');originalRenderShapes();};
+renderRows=function(){syncScope('rows');originalRenderRows();};
+renderShapes=function(){syncScope('shapeRows');originalRenderShapes();};
 
 /* V4: preview-only pagination and zoom. Print and PDF retain original dimensions. */
 for (const id of ['pages','spages']) {
