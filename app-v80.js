@@ -473,32 +473,106 @@ const SH = {
     star: ['Star', '<polygon points="50,3 61,38 98,38 68,60 79,96 50,74 21,96 32,60 2,38 39,38"/>'],
     heart: ['Heart', '<path d="M50 92C10 62 2 36 20 18C35 5 50 18 50 30C50 18 65 5 80 18C98 36 90 62 50 92Z"/>'],
 };
+const shapeNumberDefaults = {enabled:false,start:'1',end:'50',step:'1',digits:'1',prefix:'',suffix:''};
+const shapeNumberLimit = 1000;
+
+function shapeNumberRun(numbering) {
+    const {start, end, step, digits} = numbering;
+    const values = [start,end,step,digits];
+    if (!values.every(value => /^\d{1,9}$/u.test(String(value)))) {
+        return {error:'Enter whole numbers for Start, End, Increment and Minimum digits.'};
+    }
+    const [first,last,increment,width] = values.map(Number);
+    if (increment < 1 || width < 1 || width > 9) {
+        return {error:'Use an increment of at least 1 and between 1 and 9 minimum digits.'};
+    }
+    const count = Math.floor(Math.abs(last-first)/increment)+1;
+    if (count > shapeNumberLimit) {
+        return {error:'Use at most '+shapeNumberLimit+' numbers per row. Shorten the range or increase the increment.'};
+    }
+    const delta = last < first ? -increment : increment;
+    const label = copy => (numbering.prefix || '') + String(first+copy*delta).padStart(width,'0') + (numbering.suffix || '');
+    return {count,label};
+}
+
+function shapeNumberFields(row, refresh) {
+    const section = document.createElement('fieldset');
+    section.className = 'shape-numbering';
+    section.innerHTML = `<legend>Numbering</legend>
+        <label class="shape-number-toggle"><input type="checkbox" id="shape-use-numbering"> Generate a number inside each shape</label>
+        <div class="shape-number-fields">
+            <label>Start<input data-sequence="start" type="number" min="0" max="999999999" step="1"></label>
+            <label>End<input data-sequence="end" type="number" min="0" max="999999999" step="1"></label>
+            <label>Increment<input data-sequence="step" type="number" min="1" max="999999999" step="1"></label>
+            <label>Minimum digits<input data-sequence="digits" type="number" min="1" max="9" step="1"></label>
+            <label>Prefix<input data-sequence="prefix" maxlength="20" placeholder="e.g. A-"></label>
+            <label>Suffix<input data-sequence="suffix" maxlength="20"></label>
+            <p class="shape-number-summary" role="status"></p>
+        </div>`;
+    const toggle = section.querySelector('input[type=checkbox]');
+    const fields = section.querySelector('.shape-number-fields');
+    const status = section.querySelector('.shape-number-summary');
+    const numbering = {...shapeNumberDefaults,...row.numbering};
+    toggle.checked = Boolean(numbering.enabled);
+    fields.hidden = !toggle.checked;
+    function updateSummary() {
+        const run = shapeNumberRun(numbering);
+        status.classList.toggle('ns-busy-error',Boolean(run.error));
+        status.textContent = run.error || (run.count === 1 ? '1 shape · '+run.label(0)
+            : run.count+' shapes · '+run.label(0)+' to '+run.label(run.count-1));
+    }
+    for (const field of fields.querySelectorAll('[data-sequence]')) {
+        const key = field.dataset.sequence;
+        field.value = numbering[key];
+        field.addEventListener('input', () => {
+            numbering[key] = field.value;
+            row.numbering = {...numbering};
+            updateSummary();
+            refresh();
+        });
+    }
+    toggle.addEventListener('change', () => {
+        row.numbering = {...numbering,enabled:toggle.checked};
+        renderShapes();
+        $('shape-use-numbering')?.focus({preventScroll:true});
+        refresh();
+    });
+    updateSummary();
+    return section;
+}
+
 function renderShapes() {
     const opt = (k) => Object.keys(SH).map(x => `<option value="${x}" ${x === k ? 'selected' : ''}>${SH[x][0]}</option>`).join('');
     const ff = $('sf').value || 'Iskoola Pota';
-    $('srows').innerHTML = '<tr><th>Row<th>Shape<th>W mm<th>H mm<th>Qty<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
-    <td style="width:70px"><input type="number" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
-    <td style="width:70px"><input type="number" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
-    <td style="width:70px"><input type="number" value="${r.q}" oninput="shapeRows[${i}].q=+this.value">
+    $('srows').innerHTML = '<tr><th>Row<th>Shape<th>Width (mm)<th>Height (mm)<th>Quantity<th>Fill<th>Border<th>Text<th></tr>' + shapeRows.map((r, i) => `<tr class="${selected.shapeRows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('shapeRows',${i})">${i+1}</button></td><td><select onchange="shapeRows[${i}].sh=this.value">${opt(r.sh)}</select>
+    <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.w}" oninput="shapeRows[${i}].w=+this.value">
+    <td style="width:70px"><input type="number" min="0.1" step="0.1" value="${r.h}" oninput="shapeRows[${i}].h=+this.value">
+    <td style="width:70px"><input type="number" value="${r.q}" ${r.numbering?.enabled ? 'disabled title="Set the quantity with the numbering range"' : ''} oninput="shapeRows[${i}].q=+this.value">
     <td style="width:50px"><input type="color" value="${r.fill}" oninput="shapeRows[${i}].fill=this.value">
     <td style="width:50px"><input type="color" value="${r.stroke}" oninput="shapeRows[${i}].stroke=this.value">
-    <td><input value="${r.text.replace(/"/g, '&quot;')}" style="font-family:${esc(fontStack(r.style?.sf || defaults.shapeRows.sf || ff))}" oninput="shapeRows[${i}].text=this.value">
+    <td><input value="${esc(r.text ?? '')}" ${r.numbering?.enabled ? 'disabled title="The sequence supplies the text"' : ''} style="font-family:${esc(fontStack(r.style?.sf || defaults.shapeRows.sf || ff))}" oninput="shapeRows[${i}].text=this.value">
     <td><button onclick="shapeRows.splice(${i},1);renderShapes()">✕</button></tr>`).join('');
 }
 $('sf').onchange = renderShapes;
-function addShape() { shapeRows.push({ ...shapeRows[shapeRows.length - 1] || { sh: 'rect', w: 50, h: 30, q: 10, fill: '#ffffff', stroke: '#000000', text: '' } }); renderShapes(); }
-function shapeEl(r, ff, pt) {
+function addShape() {
+    const previous = shapeRows.at(-1);
+    const row = {...(previous || {sh:'rect',w:50,h:30,q:10,fill:'#ffffff',stroke:'#000000',text:''})};
+    delete row.numbering;
+    shapeRows.push(row);
+    renderShapes();
+}
+function shapeEl(r, ff, pt, text) {
     const el = document.createElement('div');
     el.className = 'stk shp';
     el.style.cssText = `width:${r.w}mm;height:${r.h}mm;overflow:visible`;
     el.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%" fill="${r.fill}" stroke="${r.stroke}" stroke-width="1.5">${SH[r.sh][1]}</svg>`;
     const fx=r.style?.shape||formatState.shape;el.querySelector('svg').style.filter=nsFilter(fx);el.querySelector('svg')._nsFx=fx;
-    if (String(r.text ?? '').trim()) {
+    if (String(text ?? '').trim()) {
         const w = document.createElement('div');
         w.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center';
         const t = document.createElement('div');
         t.className = 'ln';
-        t.textContent = r.text;
+        t.textContent = text;
         t.style.cssText += `width:76%;text-align:center;font-size:${pt}pt`;
         t.style.fontFamily = fontStack(ff);
         applyFormat(t, 'shape', r.style);
@@ -515,15 +589,25 @@ function buildShapes(box, paper) {
         $('sinfo').textContent='Enter valid paper, margin and gap dimensions.';
         return null;
     }
-    shapeRows.forEach((r,row) => {
-        if (!Number.isFinite(+r.w) || !Number.isFinite(+r.h) || r.w <= 0 || r.h <= 0 || !Object.hasOwn(SH,r.sh)) return;
-        for (let copy=0;copy<(r.q||0);copy++) items.push({r,row,copy});
-    });
+    const status = $('sinfo');
+    status.classList.remove('ns-busy-error');
+    for (const [row,r] of shapeRows.entries()) {
+        const run = r.numbering?.enabled ? shapeNumberRun(r.numbering) : null;
+        if (run?.error) {
+            status.textContent = 'Row '+(row+1)+': '+run.error;
+            status.classList.add('ns-busy-error');
+            return null;
+        }
+        if (!Number.isFinite(+r.w) || !Number.isFinite(+r.h) || r.w <= 0 || r.h <= 0 || !Object.hasOwn(SH,r.sh)) continue;
+        for (let copy=0;copy<(run?.count ?? (r.q||0));copy++) {
+            items.push({r,row,copy,text:run ? run.label(copy) : r.text});
+        }
+    }
     items.sort((a,b) => b.r.h-a.r.h || b.r.w-a.r.w);
     box.innerHTML = '';
     const newPage = () => { const p = document.createElement('div'); p.className = 'page'; p.style.cssText = `width:${pw}mm;height:${ph}mm`; box.appendChild(p); return p; };
     let pg = newPage(), x = m, y = m, rowH = 0, tooBig = 0;
-    items.forEach(({r,row,copy}) => {
+    items.forEach(({r,row,copy,text}) => {
         if (r.w > pw - 2 * m || r.h > ph - 2 * m)
             tooBig++;
         if (x + r.w > pw - m + 0.01 && x > m) {
@@ -537,7 +621,7 @@ function buildShapes(box, paper) {
             y = m;
             rowH = 0;
         }
-        const el = shapeEl(r, r.style?.sf || defaults.shapeRows.sf || ff, r.style?.sfs || defaults.shapeRows.sfs || pt);
+        const el = shapeEl(r, r.style?.sf || defaults.shapeRows.sf || ff, r.style?.sfs || defaults.shapeRows.sfs || pt, text);
         el.dataset.row = row;
         el.dataset.copy = copy;
         const place=r.positions?.[copy];
@@ -981,6 +1065,10 @@ async function exportPdf(build, name) {
         }
         await document.fonts.ready;   /* 2nd pass so text fitting uses the loaded fonts */
         r = build(st);
+        if (!r || !r.count) {
+            toast(TT('Nothing to export', 'ලබාගැනීමට කිසිවක් නැත'));
+            return;
+        }
         await Promise.all([...st.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => { }) : 0));
         await document.fonts.ready;
         const dpi = Math.min(250, 5000 / (Math.max(r.pw, r.ph) / 25.4)), pages = [...st.children], out = [];
@@ -1137,7 +1225,7 @@ for(const k of ['rows','shapeRows']){
   const nav=document.createElement('div');nav.className='row-nav';const sel=document.createElement('select');sel.setAttribute('aria-label','Select row');a.forEach((r,j)=>{const o=new Option('Row '+String(j+1).padStart(2,'0')+' - '+(r.n||r.text||'Untitled'),j);sel.add(o);});sel.value=String(i);sel.onchange=()=>choose(+sel.value);
   const prev=button('‹',()=>choose(i-1)),next=button('›',()=>choose(i+1));prev.setAttribute('aria-label','Previous row');next.setAttribute('aria-label','Next row');prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
   editor.dataset.row=String(i);
-  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source)continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);editor.append(label);}}}
+  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);editor.append(label);if(k==='shapeRows'&&j===3)editor.append(shapeNumberFields(current,refresh));}}}
   const actions=document.createElement('div');actions.className='vertical-actions';actions.append(button('+ Add row',add),button('Duplicate',()=>{if(!current)return;a.push(JSON.parse(JSON.stringify(current)));choose(a.length-1);refresh();}),button('Delete',async()=>{if(i<0||!(await nsConfirm('Delete this row?')))return;a.splice(i,1);current=a[Math.min(i,a.length-1)];if(current)choose(a.indexOf(current));else (k==='rows'?renderRows:renderShapes)();refresh();window.dispatchEvent(new Event('ns-edit-completed'));}));editor.append(actions,button('Open bulk editor',open));
  }
  const old=k==='rows'?renderRows:renderShapes;const wrapped=function(){old();draw();};if(k==='rows')renderRows=wrapped;else renderShapes=wrapped;
