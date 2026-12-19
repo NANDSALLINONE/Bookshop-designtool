@@ -581,59 +581,91 @@ function shapeEl(r, ff, pt, text) {
     }
     return el;
 }
-function buildShapes(box, paper) {
-    const [pw, ph] = paper || paperSize('spaper', 'sori');
-    const m = +$('smg').value, g = +$('sgp').value, ff = $('sf').value, pt = +$('sfs').value;
+function validShapeSize(row) {
+    return Number.isFinite(+row.w) && Number.isFinite(+row.h) &&
+        row.w>0 && row.h>0 && Object.hasOwn(SH,row.sh);
+}
+function shapeOutputSettings() {
+    const [pw,ph] = paperSize('spaper','sori');
+    return {
+        pw, ph, margin:+$('smg').value, gapX:+$('sgp').value, gapY:+$('sgpy').value,
+        cutMarks:$('shape-cut-marks').checked, ruler:$('shape-show-ruler').checked,
+        font:defaults.shapeRows.sf || $('sf').value, size:defaults.shapeRows.sfs || +$('sfs').value
+    };
+}
+function validShapeOutput({pw,ph,margin,gapX,gapY,ruler}) {
+    return [pw,ph,margin,gapX,gapY].every(Number.isFinite) &&
+        Math.min(pw,ph)>0 && Math.min(margin,gapX,gapY)>=0 &&
+        pw>2*margin && ph>2*margin+(ruler ? shapeRulerHeight : 0) &&
+        (!ruler || pw-2*margin>=50);
+}
+function buildShapes(box, {settings = shapeOutputSettings(), reprint} = {}) {
+    const {pw,ph,margin,gapX,gapY,ruler,font,size} = settings;
+    const top = margin+(ruler ? shapeRulerHeight : 0);
+    const status = $('sinfo');
     const items = [];
-    if (![pw,ph,m,g].every(Number.isFinite) || Math.min(pw,ph) <= 0 || m<0 || g<0 || pw<=2*m || ph<=2*m) {
-        $('sinfo').textContent='Enter valid paper, margin and gap dimensions.';
+    function invalid(message) {
+        if (!reprint) {
+            status.textContent = message;
+            status.classList.add('ns-busy-error');
+        }
         return null;
     }
-    const status = $('sinfo');
-    status.classList.remove('ns-busy-error');
-    for (const [row,r] of shapeRows.entries()) {
+    if (!validShapeOutput(settings)) {
+        return invalid('Enter valid paper, margin and gaps. The 50 mm ruler needs at least 50 mm of printable width.');
+    }
+    if (!reprint) status.classList.remove('ns-busy-error');
+    const source = reprint ? [reprint.row] : shapeRows;
+    for (const [row,r] of source.entries()) {
         const run = r.numbering?.enabled ? shapeNumberRun(r.numbering) : null;
-        if (run?.error) {
-            status.textContent = 'Row '+(row+1)+': '+run.error;
-            status.classList.add('ns-busy-error');
-            return null;
-        }
-        if (!Number.isFinite(+r.w) || !Number.isFinite(+r.h) || r.w <= 0 || r.h <= 0 || !Object.hasOwn(SH,r.sh)) continue;
-        for (let copy=0;copy<(run?.count ?? (r.q||0));copy++) {
-            items.push({r,row,copy,text:run ? run.label(copy) : r.text});
+        if (run?.error) return invalid('Row '+(row+1)+': '+run.error);
+        if (!validShapeSize(r)) continue;
+        const count = run?.count ?? (r.q||0);
+        for (let copy=0;copy<count;copy++) {
+            if (!reprint || reprint.copies.has(copy)) items.push({r,row,copy,text:run ? run.label(copy) : r.text});
         }
     }
     items.sort((a,b) => b.r.h-a.r.h || b.r.w-a.r.w);
-    box.innerHTML = '';
-    const newPage = () => { const p = document.createElement('div'); p.className = 'page'; p.style.cssText = `width:${pw}mm;height:${ph}mm`; box.appendChild(p); return p; };
-    let pg = newPage(), x = m, y = m, rowH = 0, tooBig = 0;
-    items.forEach(({r,row,copy,text}) => {
-        if (r.w > pw - 2 * m || r.h > ph - 2 * m)
-            tooBig++;
-        if (x + r.w > pw - m + 0.01 && x > m) {
-            x = m;
-            y += rowH + g;
+    box.replaceChildren();
+    let pg, rectangles, x, y, rowH, tooBig = 0;
+    function newPage() {
+        if (pg) addShapeGuides(pg,rectangles,settings);
+        pg = document.createElement('div');
+        pg.className = 'page';
+        pg.style.cssText = `width:${pw}mm;height:${ph}mm`;
+        box.appendChild(pg);
+        rectangles = [];
+        x = margin;
+        y = top;
+        rowH = 0;
+    }
+    newPage();
+    for (const {r,row,copy,text} of items) {
+        const w = +r.w, h = +r.h;
+        if (w>pw-2*margin || h>ph-margin-top) tooBig++;
+        if (x+w>pw-margin+0.01 && x>margin) {
+            x = margin;
+            y += rowH+gapY;
             rowH = 0;
         }
-        if (y + r.h > ph - m + 0.01 && y > m) {
-            pg = newPage();
-            x = m;
-            y = m;
-            rowH = 0;
-        }
-        const el = shapeEl(r, r.style?.sf || defaults.shapeRows.sf || ff, r.style?.sfs || defaults.shapeRows.sfs || pt, text);
+        if (y+h>ph-margin+0.01 && y>top) newPage();
+        const el = shapeEl(r,r.style?.sf || font,r.style?.sfs || size,text);
         el.dataset.row = row;
         el.dataset.copy = copy;
-        const place=r.positions?.[copy];
-        const clamp=(v,max)=>Math.max(0,Math.min(Math.max(0,max),v));
-        el.style.left = (Number.isFinite(place?.x)?clamp(place.x,pw-r.w):x) + 'mm';
-        el.style.top = (Number.isFinite(place?.y)?clamp(place.y,ph-r.h):y) + 'mm';
+        const place = reprint ? null : r.positions?.[copy];
+        const left = Number.isFinite(place?.x) ? Math.max(0,Math.min(Math.max(0,pw-w),place.x)) : x;
+        const minimumY = ruler ? top : 0;
+        const above = Number.isFinite(place?.y) ? Math.max(minimumY,Math.min(Math.max(minimumY,ph-h),place.y)) : y;
+        el.style.left = left+'mm';
+        el.style.top = above+'mm';
         pg.appendChild(el);
-        x += r.w + g;
-        rowH = Math.max(rowH, r.h);
-    });
+        rectangles.push({x:left,y:above,w,h});
+        x += w+gapX;
+        rowH = Math.max(rowH,h);
+    }
+    addShapeGuides(pg,rectangles,settings);
     fit(box);
-    return { pw, ph, count: items.length, pages: box.children.length, tooBig };
+    return {pw,ph,count:items.length,pages:box.children.length,tooBig};
 }
 function genShapes() {
     const r = buildShapes($('spages'));
@@ -1016,6 +1048,7 @@ async function pageToJpeg(pg, pw, ph, dpi) {
     ctx.fillRect(0, 0, cv.width, cv.height);
     const P = pg.getBoundingClientRect(), k = cv.width / P.width;
     pg.querySelectorAll(':scope > .stk').forEach(el => drawStk(ctx, el, P, k));
+    drawShapeGuides(ctx,pg,pw,ph);
     const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
     return { data: new Uint8Array(await blob.arrayBuffer()), w: cv.width, h: cv.height };
 }
@@ -1023,21 +1056,25 @@ function makePdf(imgs, pw, ph) {
     const enc = new TextEncoder(), parts = [], off = [];
     let len = 0;
     const put = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
-    const W = (pw * 72 / 25.4).toFixed(2), H = (ph * 72 / 25.4).toFixed(2), n = imgs.length;
+    const W = (pw * 72 / 25.4).toFixed(4), H = (ph * 72 / 25.4).toFixed(4);
+    let nextId = 3;
+    const pages = imgs.map(im => ({im,pageId:nextId++,contentId:nextId++,imageId:im.commands===undefined ? nextId++ : null}));
     put('%PDF-1.4\n');
     const obj = (id, body) => { off[id] = len; put(`${id} 0 obj\n${body}\nendobj\n`); };
     obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
-    obj(2, `<< /Type /Pages /Kids [${imgs.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] /Count ${n} >>`);
-    imgs.forEach((im, i) => {
-        const p = 3 + 3 * i, c = p + 1, x = p + 2, cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
-        obj(p, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${x} 0 R >> >> /Contents ${c} 0 R >>`);
-        obj(c, `<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`);
-        off[x] = len;
-        put(`${x} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n`);
+    obj(2, `<< /Type /Pages /Kids [${pages.map(({pageId}) => pageId+' 0 R').join(' ')}] /Count ${pages.length} >>`);
+    for (const {im,pageId,contentId,imageId} of pages) {
+        const resources = imageId ? `/XObject << /Im0 ${imageId} 0 R >>` : '/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>';
+        const cs = im.commands ?? `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+        obj(pageId,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << ${resources} >> /Contents ${contentId} 0 R >>`);
+        obj(contentId,`<< /Length ${enc.encode(cs).length} >>\nstream\n${cs}\nendstream`);
+        if (!imageId) continue;
+        off[imageId] = len;
+        put(`${imageId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n`);
         put(im.data);
         put('\nendstream\nendobj\n');
-    });
-    const total = 2 + 3 * n, xr = len;
+    }
+    const total = nextId-1, xr = len;
     let xs = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
     for (let i = 1; i <= total; i++)
         xs += String(off[i]).padStart(10, '0') + ' 00000 n \n';
@@ -1094,8 +1131,8 @@ function savePdf() {
     exportPdf(st => buildSheet(st, { paper }), `${mode}-${stamp()}.pdf`);
 }
 function savePdfShapes() {
-    const paper = paperSize('spaper', 'sori');
-    exportPdf(st => buildShapes(st, paper), `shapes-${stamp()}.pdf`);
+    const settings = shapeOutputSettings();
+    exportPdf(st => buildShapes(st,{settings}), `shapes-${stamp()}.pdf`);
 }
 function designPdf(id) {
     const d = designs.find(x => x.id === id);

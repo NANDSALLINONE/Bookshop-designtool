@@ -231,7 +231,7 @@
     // existing JSON payload with optional V8 fields.
     const controls = {
         rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','ratioLock','catFilter','randomMode','dfl','dsel'],
-        shapeRows: ['spaper','spaper-custom','sori','smg','sgp']
+        shapeRows: shapePrintControls
     };
     function snapshot(kind) {
         const values = Object.fromEntries(controls[kind].map(id => {
@@ -341,7 +341,7 @@
         clearTimeout(pending);
         pending = setTimeout(capture,event==='input'?320:0);
         if (event==='change' && e.target.closest('.property-pane') &&
-            /^(ratioLock|paper-custom|spaper-custom|spaper|sori|smg|sgp)$/.test(e.target.id) && editor.box.children.length) {
+            /^(ratioLock|paper-custom|spaper-custom|spaper|sori|smg|sgp|sgpy|shape-cut-marks|shape-show-ruler)$/.test(e.target.id) && editor.box.children.length) {
             (editor.kind==='rows'?gen:genShapes)();
         }
     });
