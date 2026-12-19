@@ -329,7 +329,7 @@
         if (saved) restore('rows',saved.data,saved.preview,saved.row);
         else if (initialStickerControls) {
             const state=snapshot('rows');
-            state.controls={...initialStickerControls,fp:product==='cover',dsel:'-1'};
+            state.controls={...initialStickerControls,fp:product==='cover',dsel:'-1',catFilter:''};
             restore('rows',state,false);
         }
     };
