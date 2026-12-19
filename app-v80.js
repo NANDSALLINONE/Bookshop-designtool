@@ -55,7 +55,7 @@ async function init(user, designAccess) {
 async function loadAll() {
     TH.clear();
     designs = (await sb.from('designs').select('*').eq('active', true).order('id')).data || [];
-    designs = designs.concat(nsBuiltins);
+    designs = designs.concat(nsBuiltins, nsCoverTemplates);
     const fontResult = await sb.from('fonts').select('*').order('name');
     fonts = fontResult.data || [];
     fontLoadErrors.clear();
@@ -102,7 +102,7 @@ function tab(t) {
         const [w,h] = t === 'shapes' ? paperSize('spaper','sori') : paperSize('paper','ori');
         pageStyle(w,h);
     }
-    if (t === 'dsn') renderLists();
+    if (t === 'dsn') switchLibraryProduct(mode);
     if (t === 'usr')
         loadUsers().catch(e => $('umsg').textContent=e.message);
 }
@@ -206,7 +206,7 @@ function buildSheet(box, o) {
     const per = cols * rw, items = [];
     if (o.sample) {
         for (let i = 0; i < per; i++)
-            items.push({ L: SAMPLE, d: o.design });
+            items.push({ L: o.sample, d: o.design });
     }
     else
         rows.forEach((r,row) => {
@@ -219,7 +219,7 @@ function buildSheet(box, o) {
                 key: 'extra:' + index,
                 group: 'other'
             }))).filter(line => String(line.text ?? '').trim());
-            if (L.length)
+            if (L.length || (mode === 'cover' && designs.some(d => d.id === r.d && d.product === 'cover')))
                 for (let i = 0; i < (r.q || 1); i++)
                     items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row });
         });
@@ -294,7 +294,10 @@ const dcfg = () => ({
 function prevD() {
     const p = $('dprev');
     p.innerHTML = '';
-    const s = sticker(dcfg(), SAMPLE, 90, 45, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
+    const cover = $('dp').value === 'cover';
+    const [width,height] = cover ? [55,78] : [90,45];
+    const s = sticker(dcfg(), cover ? COVER_SAMPLE : SAMPLE, width, height, 'Iskoola Pota', 'Iskoola Pota', cover ? 11 : 16, cover ? 8 : 11);
+    p.style.height = height+'mm';
     s.style.position = 'relative';
     p.appendChild(s);
     fit(p);
@@ -318,17 +321,36 @@ async function saveD() {
     await loadAll();
 }
 function renderLists() {
+    refreshCategorySelect($('catList'), $('fprod').value);
     const adm = me.role === 'admin';
     $('dlist').innerHTML = designs.filter(listMatch).map(d => {
         const own = d.owner === me.id;
+        const product = d.product || 'name_sticker';
         return `<div class="dcard"><span class="tslot" data-id="${d.id}"></span><div class="dnm"><b>${esc(d.name)}</b><small><span>${PRODUCTS[d.product || 'name_sticker'] || d.product}</span> · <span>${d.is_public ? 'Public' : 'Personal'}</span>${adm ? ' · ' + esc(ownerMap[d.owner || ''] || '—') : ''}</small></div><div class="dbt">` +
-            `<button class="p" onclick="designPdf(${d.id})">PDF</button>` +
+            ($('t-'+product) ? `<button class="p" onclick="useLibraryDesign(${d.id})">Use template</button>` : '') +
+            `<button onclick="designPdf(${d.id})">PDF</button>` +
             (d.builtin ? `<button onclick="editD(${d.id})">Customize copy</button>` : '') +
             (adm && !d.builtin ? `<button onclick="togPub(${d.id},${!d.is_public})">${d.is_public ? 'Make personal' : 'Make public'}</button>` : '') +
             (!d.builtin && (adm || (own && !d.is_public)) ? `<button onclick="editD(${d.id})">Edit</button>` : '') +
             (!d.builtin && (adm || own) ? `<button onclick="delD(${d.id})">Delete</button>` : '') + '</div></div>';
-    }).join('') || 'None';
+    }).join('') || 'No designs match these filters.';
     $('dlist').querySelectorAll('.tslot').forEach(s => s.replaceWith(thumbOf(+s.dataset.id, 200)));
+}
+function useLibraryDesign(id) {
+    const design = designs.find(item => item.id === id);
+    if (!design) return;
+    const product = design.product || 'name_sticker';
+    if (!$('t-'+product)) return;
+    tab(product);
+    if ($('v-des').classList.contains('hide') || mode !== product) return;
+    if (!rows.length) addRow();
+    const index = Number($('v-des').querySelector('.vertical-editor').dataset.row);
+    const row = rows[index] || rows[0];
+    row.d = id;
+    delete row.randomDesigns;
+    renderRows();
+    gen();
+    window.dispatchEvent(new Event('ns-edit-completed'));
 }
 function renderFonts() {
     if (me.role !== 'admin') return;
@@ -410,13 +432,16 @@ function curDesigns() {
     return designs.filter(d => (d.product || 'name_sticker') === mode && dMatch(d, f) && (! $('catFilter').value || (d.config?.category||'Uncategorized') === $('catFilter').value));
 }
 function fillDesigns() {
-    $('dsel').innerHTML = '<option value="-1">Plain border</option>' +
-        curDesigns().map(d => `<option value="${d.id}">${esc(dlabel(d))}</option>`).join('');
-    $('dselb').dataset.d = $('dsel').value;
+    refreshCategorySelect($('catFilter'), mode);
+    const select = $('dsel');
+    const current = +select.value;
+    select.innerHTML = dOpts(current);
+    $('dselb').dataset.d = select.value;
     paintPickers($('dselb').parentNode);
 }
 function setMode(m) {
     mode = m;
+    $('catFilter').value = '';
     const cv = m === 'cover';
     $('fp').checked = cv;
     $('s1').value = cv ? '36' : '20';
@@ -563,11 +588,34 @@ function dMatch(d, own) {
 }
 function listMatch(d) {
     const q = $('fq').value.trim().toLowerCase(), p = $('fprod').value, v = $('fvis').value;
-    return (!$('catList').value || (d.config?.category||'Uncategorized')===$('catList').value) && dMatch(d, $('fown').value) && (!p || (d.product || 'name_sticker') === p) &&
+    return (!$('catList').value || (d.config?.category||'Uncategorized')===$('catList').value) && dMatch(d, $('fown').value) && (d.product || 'name_sticker') === p &&
         (!v || String(+!!d.is_public) === v) && (!q || d.name.toLowerCase().includes(q));
 }
+function designCategories(product) {
+    return [...new Set(designs.filter(d => (d.product || 'name_sticker') === product)
+        .map(d => d.config?.category || 'Uncategorized'))].sort((a,b) => a.localeCompare(b));
+}
+function refreshCategorySelect(select, product) {
+    const previous = select.value;
+    const categories = designCategories(product);
+    select.replaceChildren(new Option('All categories',''),...categories.map(c => new Option(c,c)));
+    select.value = categories.includes(previous) ? previous : '';
+}
+function refreshDesignCategoryOptions() {
+    $('categoryOptions').replaceChildren(...designCategories($('dp').value).map(c => new Option(c,c)));
+}
+function switchLibraryProduct(product) {
+    const select = $('fprod');
+    if (select.dataset.product !== product) $('catList').value = '';
+    select.dataset.product = product;
+    select.value = product;
+    $('design-library-heading').textContent = product === 'cover' ? 'Cover page designs' : 'Name sticker designs';
+    renderLists();
+}
 function fillFilters() {
-    const categories=[...new Set(designs.map(d=>d.config?.category||'Uncategorized'))].sort(); for(const id of ['catFilter','catList']){const e=$(id),v=e.value;e.replaceChildren(new Option('All categories',''),...categories.map(c=>new Option(c,c)));e.value=v;} $('categoryOptions').replaceChildren(...categories.map(c=>new Option(c,c)));
+    refreshCategorySelect($('catFilter'), mode);
+    refreshCategorySelect($('catList'), $('fprod').value);
+    refreshDesignCategoryOptions();
     const owners = me.role === 'admin' ? Object.entries(ownerMap).map(([id, n]) => `<option value="${id}">${n}</option>`).join('') : '';
     const base = '<option value="">All designs</option><option value="mine">My designs</option>';
     const set = (id, html) => {
@@ -590,6 +638,7 @@ function editD(id) {
     img = c.bg || c.img || null; $('fullbg').checked=!!c.bg; $('categoryName').value=c.category||'';
     $('dn').value = d.name;
     $('dp').value = d.product || 'name_sticker';
+    refreshDesignCategoryOptions();
     $('dv').value = d.is_public ? '1' : '0';
     $('b1').value = c.b1 || '#ffffff';
     $('b2').value = c.b2 || '#ffffff';
@@ -619,10 +668,13 @@ function resetD() {
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MM = 96 / 25.4;
 const SAMPLE = ['සේභා විජයසිංහ', '6 ශ්‍රේණිය A', 'සිංහල', 'හේනේගම මධ්‍ය මහා විද්‍යාලය'];
+const COVER_SAMPLE = ['Mathematics', 'Student name', 'Grade 8', 'School'];
 const TH = new Map();
 let tstage = null;
-function thumbEl(cfg, key, tw) {
+function thumbEl(cfg, key, tw, cover = false) {
     tw = tw || 132;
+    const [width,height] = cover ? [90,127] : [90,45];
+    if (cover) tw = Math.min(tw, tw <= 84 ? 48 : 112);
     let src = TH.get(key);
     if (!src) {
         if (!tstage) {
@@ -630,7 +682,7 @@ function thumbEl(cfg, key, tw) {
             tstage.id = 'thumbstage';
             document.body.appendChild(tstage);
         }
-        const s = sticker(cfg || null, SAMPLE, 90, 45, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
+        const s = sticker(cfg || null, cover ? COVER_SAMPLE : SAMPLE, width, height, 'Iskoola Pota', 'Iskoola Pota', 16, 11);
         s.style.left = '0';
         s.style.top = '0';
         tstage.appendChild(s);
@@ -640,18 +692,20 @@ function thumbEl(cfg, key, tw) {
         TH.set(key, s);
     }
     const wrap = document.createElement('span');
-    wrap.className = 'thumb';
+    wrap.className = cover ? 'thumb cover-thumb' : 'thumb';
+    wrap.setAttribute('aria-hidden', 'true');
     wrap.style.width = tw + 'px';
-    wrap.style.height = (tw / 2) + 'px';
+    wrap.style.height = (tw * height / width) + 'px';
     const c = src.cloneNode(true);
     c.style.transformOrigin = '0 0';
-    c.style.transform = `scale(${tw / (90 * MM)})`;
+    c.style.transform = `scale(${tw / (width * MM)})`;
     wrap.appendChild(c);
     return wrap;
 }
 function thumbOf(id, tw) {
     const d = designs.find(x => x.id === id);
-    return thumbEl(d ? d.config : null, d ? 'd' + d.id : 'plain', tw);
+    const product = d ? d.product || 'name_sticker' : mode;
+    return thumbEl(d?.config, d ? 'd' + d.id : 'plain-'+product, tw, product === 'cover');
 }
 function pkName(id) { const d = designs.find(x => x.id === id); return d ? dlabel(d) : 'Plain border'; }
 function paintPickers(root) {
@@ -671,16 +725,31 @@ function openPick(btn, anchor = btn) {
     if (pkTarget === btn) { closePick(); return; }
     pkTarget = btn;
     const cur = +btn.dataset.d;
+    pop.replaceChildren();
+    const label = document.createElement('label');
+    label.className = 'design-picker-filters';
+    label.textContent = mode === 'cover' ? 'Cover category' : 'Sticker category';
+    const categories = document.createElement('select');
+    refreshCategorySelect(categories, mode);
+    categories.value = $('catFilter').value;
+    categories.onchange = () => {
+        $('catFilter').value = categories.value;
+        fillDesigns();
+        pkTarget = null;
+        openPick(btn, anchor);
+        pop.querySelector('select').focus({preventScroll:true});
+    };
+    label.append(categories);
+    pop.append(label);
     let list = curDesigns();
     const cd = designs.find(x => x.id === cur);
     if (cd && !list.includes(cd) && (cd.product || 'name_sticker') === mode)
         list = list.concat(cd);
-    pop.innerHTML = '';
     [{ id: -1, name: 'Plain border' }, ...list.map(d => ({ id: d.id, name: dlabel(d) }))].forEach(it => {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'dpi' + (it.id === cur ? ' on' : '');
-        b.appendChild(thumbEl(it.id === -1 ? null : designs.find(x => x.id === it.id).config, it.id === -1 ? 'plain' : 'd' + it.id, 150));
+        b.appendChild(thumbOf(it.id, 150));
         const s = document.createElement('span');
         s.textContent = it.name;
         b.appendChild(s);
@@ -945,9 +1014,9 @@ function designPdf(id) {
     if (!d)
         return;
     const prod = d.product || 'name_sticker', cover = prod === 'cover', same = prod === mode;
-    const hasText = rows.some(r => [r.n, r.c, r.s, r.sc].some(x => String(x).trim()));
+    const hasText = same && rows.some(r => [r.n,r.c,r.s,r.sc,...(r.extra || []).map(line => line?.text ?? line)].some(x => String(x ?? '').trim()));
     const o = {
-        paper: paperSize('paper', 'ori'), design: id, sample: !hasText,
+        paper: paperSize('paper', 'ori'), design: id, sample: !hasText ? (cover ? COVER_SAMPLE : SAMPLE) : null,
         fp: cover ? true : same ? $('fp').checked : false,
         s1: same ? +defaults.rows.s1 : cover ? 36 : 20, s2: same ? +defaults.rows.s2 : cover ? 22 : 14,
     };
@@ -1081,7 +1150,8 @@ for(const k of ['rows','shapeRows']){
   // Rebuild the canonical table before cloning its design button again.
   // Otherwise the vertical editor clones the previous design from the hidden table.
   renderRows();
-  refresh();
+  if (mode === 'cover') gen();
+  else refresh();
  };
 }
  scroll.hidden=true;panel.querySelectorAll('.action-bar button').forEach(b=>{if(/^(addRow|addShape|duplicateLast)/.test(b.getAttribute('onclick')||''))b.hidden=true;});

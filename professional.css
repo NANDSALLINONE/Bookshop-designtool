@@ -439,3 +439,29 @@
 @media print {
     .studio-canvas-tools,.studio-dialog {display: none !important}
 }
+
+@media screen {
+    .cv-quick-actions {display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px}
+    .studio-dialog.cv-generator {width:min(750px, calc(100vw - 24px))}
+    .cv-generator-header {display:flex; justify-content:space-between; align-items:start; gap:12px}
+    .cv-main-fields {display:grid; grid-template-columns:1fr 1fr; gap:0 12px}
+    .cv-field-wide {grid-column:1/-1}
+    .cv-draft-stage {border-top:1px solid #d7deeb; margin-top:14px; padding-top:10px}
+    .cv-draft-heading {display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px}
+    .cv-draft-stage h3 {margin:0}
+    .cv-draft-stage .studio-help,.cv-generator [role=status] {margin:8px 0}
+    .cv-generator [role=status]:empty {display:none}
+    .cv-draft-preview {background:#f1f4fa; padding:14px; border:1px solid #d7deeb; border-radius:10px; overflow-wrap:anywhere}
+    .cv-draft-preview :is(h3,h4,p) {margin:0 0 6px; white-space:pre-wrap}
+    .cv-draft-preview h4 {margin-top:12px; color:#263b60}
+    .design-picker-filters {grid-column:1/-1; display:grid; gap:4px; padding:2px 2px 5px; font-size:12px; font-weight:700}
+    .design-picker-filters select {width:100%}
+    .library-panel .dcard:has(.cover-thumb) .dnm {text-align:center}
+    .library-panel .dcard .dbt {flex-wrap:wrap}
+    @media (max-width:520px) {
+        .cv-main-fields {grid-template-columns:minmax(0,1fr)}
+    }
+}
+@media print {
+    .cv-generator {display:none !important}
+}
