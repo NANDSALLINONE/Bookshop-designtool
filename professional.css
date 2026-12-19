@@ -305,3 +305,137 @@
     .ns-backup-dialog [role=status]{overflow-wrap:anywhere}
     .ns-backup-dialog .pos-data-table{min-width:0}
 }
+
+@media screen {
+    #v-des .studio-canvas-tools {
+        flex: 0 0 auto;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        padding: 7px 9px;
+        background: #1a2439;
+        border-bottom: 1px solid #364362;
+    }
+    .studio-tool-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+    #v-des .studio-canvas-tools button {
+        min-height: 32px;
+        padding: 4px 9px;
+        font-size: 12px;
+        font-weight: 650;
+        color: #e8eeff;
+        background: #26334d;
+        border-color: #435370;
+    }
+    #v-des .studio-canvas-tools button:hover {background: #344663}
+    #v-des .studio-canvas-tools button[aria-pressed=true] {
+        background: #dce4ff;
+        color: #1d2955;
+        border-color: #dce4ff;
+    }
+    #v-des .studio-canvas-tools button:focus-visible {
+        outline: 2px solid #afc1ff;
+        outline-offset: 2px;
+    }
+    #v-des[data-canvas-tool=text] .pages [data-text-layer] {cursor: text; touch-action: auto}
+    #v-des[data-canvas-tool=text] .selection-frame {display: none}
+    #v-des .work-area > .pages {
+        background-color: #dce3ef;
+        background-image: radial-gradient(#a8b6cc 1px, transparent 1px);
+        background-size: 20px 20px;
+    }
+    .studio-layer-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+    }
+    .studio-layer-heading h3 {margin: 0; font-size: 13px}
+    .studio-layer-heading button {font-size: 11px}
+    .studio-layers {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+        margin-bottom: 4px;
+    }
+    .studio-layers button {
+        min-height: 31px;
+        min-width: 0;
+        padding: 4px 7px;
+        text-align: left;
+        overflow-wrap: anywhere;
+        font-size: 12px;
+        background: var(--subtle);
+    }
+    .studio-layers button[aria-pressed=true] {
+        color: var(--tl);
+        background: #f0ecff;
+        border-color: #b7a9ef;
+    }
+    .studio-dialog {
+        width: min(650px, calc(100vw - 24px));
+        max-height: calc(100dvh - 24px);
+        margin: auto;
+        overflow: auto;
+        color: #192540;
+        background: #fff;
+        border: 1px solid #d7deeb;
+        border-radius: 16px;
+        padding: clamp(12px, 3vw, 22px);
+        box-shadow: 0 20px 60px #131b3a50;
+    }
+    .studio-dialog::backdrop {background: #111a33a8}
+    .studio-dialog h2 {margin: 0 0 14px; font-size: 21px}
+    .studio-field {display: grid; gap: 5px; margin-bottom: 10px; font-weight: 650}
+    .studio-field :is(input,select,textarea) {
+        width: 100%;
+        min-width: 0;
+        padding: 8px 10px;
+        color: #192540;
+        background: #f9fbff;
+        border-color: #cbd5e6;
+        font-weight: 400;
+    }
+    .studio-field input {font-size: 18px}
+    .studio-field textarea {resize: vertical}
+    .studio-text-settings {display: grid; grid-template-columns: 1fr 1fr; gap: 10px}
+    .studio-help {margin: 0 0 10px; font-size: 12px; color: #4c5a75}
+    .studio-dialog-actions {display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 14px}
+    .studio-keyboard {
+        display: grid;
+        gap: 6px;
+        margin-top: 10px;
+        padding: 9px;
+        border: 1px solid #d7deeb;
+        border-radius: 10px;
+        background: #edf1fa;
+    }
+    .studio-keys {display: flex; flex-wrap: wrap; gap: 4px}
+    .studio-keys button {
+        min-width: 31px;
+        min-height: 34px;
+        font-size: 17px;
+        padding: 3px 6px;
+        background: #fff;
+        color: #222e4b;
+    }
+    .studio-key-actions button {font-size: 13px}
+    .studio-key-actions button[aria-pressed=true] {color: #fff; background: #5538cf}
+    .studio-key-label {font-size: 11px; font-weight: 700; color: #4c5a75}
+    .studio-idea-output {
+        padding: 12px;
+        border-radius: 8px;
+        background: #eef2fa;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+    .studio-idea-output:empty {display: none}
+}
+@media print {
+    .studio-canvas-tools,.studio-dialog {display: none !important}
+}

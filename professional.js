@@ -140,7 +140,8 @@
             tools.append(b);
         }
         entry.querySelector('h3').remove();
-        panes.Content.append(button('Change fonts', () => show('Typography', true)), entry);
+        const changeFonts = button('Change fonts', () => show('Typography', true));
+        panes.Content.append(changeFonts, entry);
         const fontHelp = element('small', '', 'For Sinhala Unicode, use Noto Sans Sinhala. For legacy text, select the font used to type it.');
         const fontStatus = element('small', 'font-catalog-status');
         fontStatus.setAttribute('role', 'status');
@@ -203,7 +204,7 @@
             ? 'Select a text area to move or resize it.'
             : 'Drag a shape to position that copy. Resize changes all copies of its row.');
         work.querySelector('.zoom-bar').append(tip);
-        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus};
+        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus, changeFonts};
         editors[view] = editor;
         return editor;
     }
@@ -401,6 +402,7 @@
         let item = null;
         let drag = null;
         let selection = null;
+        let lastTextClick = null;
 
         function recordSelection(next) {
             item=next;
@@ -481,7 +483,7 @@
             capture();
         }
         editor.box.addEventListener('pointerdown', e => {
-            if(e.button!==0)return;
+            if(e.button!==0 || editor.section.dataset.canvasTool==='text')return;
             const resize=e.target===grip;
             const next=resize?item:e.target.closest('.stk[data-row]');
             if(!next || (!shapes&&!resize&&!e.target.closest('.t'))) {
@@ -493,7 +495,8 @@
             next.focus({preventScroll:true});
             const model=getGeometry();
             if (!model) return;
-            drag={x:e.clientX,y:e.clientY,model,resize,rect:layer.getBoundingClientRect(),pointer:e.pointerId};
+            drag={x:e.clientX,y:e.clientY,model,resize,rect:layer.getBoundingClientRect(),pointer:e.pointerId,
+                textLine:e.target.closest('[data-text-layer]')};
             editor.box.setPointerCapture(e.pointerId);
             editor.box.classList.add('dragging');
         });
@@ -516,6 +519,13 @@
             layer.style.transform='';
             if (e.type==='pointerup' && gesture.next && item?.isConnected) commit(gesture.next,gesture.model,gesture.resize);
             else drawFrame();
+            const line = e.type === 'pointerup' && !gesture.next && gesture.textLine;
+            if (line && lastTextClick?.line === line && e.timeStamp - lastTextClick.time < 450) {
+                lastTextClick = null;
+                line.dispatchEvent(new Event('ns-canvas-edit-text', {bubbles:true}));
+            } else {
+                lastTextClick = line ? {line, time:e.timeStamp} : null;
+            }
         }
         for(const event of ['pointerup','pointercancel','lostpointercapture'])editor.box.addEventListener(event,finish);
         editor.box.addEventListener('focusin',e=>{
@@ -552,4 +562,5 @@
         editor.box.addEventListener('ns-preview-layout',()=>{if(!drag)drawFrame();});
     }
     Object.values(editors).forEach(setupCanvas);
+    enhanceStudioEditor(editors.des, {element, button, capture});
 })();

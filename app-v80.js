@@ -119,7 +119,7 @@ function stickerLineFont(row, key) {
 function renderRows() {
     $('rows').innerHTML = heads() +
         rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` +
-            stickerLineKeys.map(key => `<td><input value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key)))}" oninput="rows[${i}].${key}=this.value">`).join('') +
+            stickerLineKeys.map(key => `<td><input data-text-layer="${key}" value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key)))}" oninput="rows[${i}].${key}=this.value">`).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
@@ -163,6 +163,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
     lines.forEach((x, i) => {
         const d = document.createElement('div');
         d.className = 'ln';
+        if (x?.key) d.dataset.textLayer = x.key;
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
         d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb));
@@ -210,11 +211,12 @@ function buildSheet(box, o) {
     else
         rows.forEach((r,row) => {
             const L = stickerLineKeys.map(key => ({
-                text: r[key],
+                text: r[key], key,
                 group: key === 'n' ? 'name' : 'other',
                 font: stickerLineFont(r, key)
-            })).concat((r.extra || []).map(line => ({
+            })).concat((r.extra || []).map((line, index) => ({
                 ...(line && typeof line === 'object' ? line : {text:line}),
+                key: 'extra:' + index,
                 group: 'other'
             }))).filter(line => String(line.text ?? '').trim());
             if (L.length)
@@ -258,7 +260,8 @@ function gen() {
     if (!r)
         return;
     pageStyle(r.pw, r.ph);
-    $('info').textContent = `${r.count} stickers · ${r.cols}×${r.rw} per page · ${r.pages} page(s)`;
+    const unit = (mode === 'cover' ? 'cover' : 'sticker') + (r.count === 1 ? '' : 's');
+    $('info').textContent = `${r.count} ${unit} · ${r.cols}×${r.rw} per page · ${r.pages} page(s)`;
     return r.count > 0;
 }
 /* ---------- designs (admin) ---------- */
@@ -663,7 +666,7 @@ function paintPickers(root) {
 }
 let pkTarget = null;
 function closePick() { $('dpop').classList.add('hide'); pkTarget = null; }
-function openPick(btn) {
+function openPick(btn, anchor = btn) {
     const pop = $('dpop');
     if (pkTarget === btn) { closePick(); return; }
     pkTarget = btn;
@@ -685,7 +688,7 @@ function openPick(btn) {
         pop.appendChild(b);
     });
     pop.classList.remove('hide');
-    const r = btn.getBoundingClientRect();
+    const r = anchor.getBoundingClientRect();
     pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
     let top = r.bottom + 4;
     if (top + pop.offsetHeight > innerHeight - 8)
@@ -707,7 +710,7 @@ function pickDesign(id) {
         paintPickers(b.parentNode);
     }
 }
-document.addEventListener('click', e => { if (pkTarget && !e.target.closest('#dpop') && !e.target.closest('.dpk'))
+document.addEventListener('click', e => { if (pkTarget && !e.target.closest('#dpop') && !e.target.closest('.dpk,[data-template-trigger]'))
     closePick(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape')
     closePick(); });
@@ -1126,6 +1129,7 @@ function nsLayoutEditor() {
   };
   wrap.append(caption,e);
   host.append(wrap);
+  return e;
  }
  field(layoutHost,'Horizontal alignment','select',l.align||'format',v=>getLayout().align=v==='format'?'':v,[['format','Use typography'],['left','Left'],['center','Center'],['right','Right']]);
  field(layoutHost,'Vertical alignment','select',l.vertical||'middle',v=>getLayout().vertical=v,[['top','Top'],['middle','Middle'],['bottom','Bottom']]);
@@ -1153,7 +1157,8 @@ function nsLayoutEditor() {
  (row.extra||[]).forEach((item,i)=>{
   const line = item && typeof item === 'object' ? item : {text:item};
   const edit = (key,value) => {line[key]=value;row.extra[i]=line;};
-  field(extraHost,'Extra line '+(i+1),'text',line.text,v=>edit('text',v));
+  const input=field(extraHost,'Extra line '+(i+1),'text',line.text,v=>edit('text',v));
+  input.dataset.textLayer='extra:'+i;
   field(extraHost,'Extra line '+(i+1)+' font','select',line.font||'',v=>edit('font',v),lineFontChoices(line.font,'Use other-lines font'));
   field(extraHost,'Font size (pt)','number',line.size||11,v=>edit('size',Math.max(1,Math.min(200,v))));
   field(extraHost,'Text colour','color',line.color||'#000000',v=>edit('color',v));
