@@ -141,6 +141,31 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         ["asdfghjkl;'", 'ASDFGHJKL:"'],
         ['zxcvbnm,./', 'ZXCVBNM<>?']
     ];
+    async function legacyCharacters(url) {
+        if (!url) return [];
+        const [{create}, response] = await Promise.all([
+            import('./vendor/fontkit-3.1.1.js'),
+            fetch(url)
+        ]);
+        if (!response.ok) throw new Error('Could not read the legacy font');
+        const face = create(new Uint8Array(await response.arrayBuffer()));
+        const extended = [];
+        const privateUse = [];
+        // Use the uploaded font's mappings so browser fallback glyphs never become keys.
+        for (const code of [...new Set(face.characterSet)].sort((a, b) => a - b)) {
+            if (code < 0x80 || code > 0x10FFFF || (code >= 0x0D80 && code <= 0x0DFF)) continue;
+            const char = String.fromCodePoint(code);
+            if (/[\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}]/u.test(char)) continue;
+            const glyph = face.glyphForCodePoint(code);
+            if (!glyph.id) continue;
+            const {minX, minY, maxX, maxY} = glyph.bbox;
+            if (!(maxX > minX && maxY > minY)) continue;
+            const group = /\p{Co}/u.test(char) ? privateUse : extended;
+            group.push(char);
+        }
+        return [['Extended characters', extended], ['Private-use characters', privateUse]]
+            .filter(([, characters]) => characters.length);
+    }
 
     function openText(row, key, showKeyboard = false) {
         if (!row || !rows.includes(row) || document.querySelector('.studio-dialog[open]')) return;
@@ -188,6 +213,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         dialog.append(settings, field('Text', value), help, toggle, keyboard, actions);
         const pickedFont = { [initialEncoding]:initialFont };
         let shifted = false;
+        let moreKeysOpen = false;
+        const characterCache = new Map();
 
         function loadFonts() {
             const legacy = encoding.value === 'legacy';
@@ -214,7 +241,7 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         function validate() {
             const problem = validation();
             help.textContent = problem || (encoding.value === 'legacy'
-                ? 'Choose the font used for the original text. Keys show the actual glyphs of that font.'
+                ? 'Choose the font used for the original text. Open More characters for extra keys in this font.'
                 : 'Type or paste Unicode and English. On the keyboard, add vowel signs after the consonant.');
             save.disabled = Boolean(problem);
         }
@@ -249,6 +276,68 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             if (fontFamily) control.style.fontFamily = fontFamily;
             control.addEventListener('pointerdown', event => event.preventDefault());
             return control;
+        }
+        function extraLegacyKeys(fontFamily) {
+            const details = element('details', 'studio-legacy-characters');
+            details.append(element('summary', '', 'More characters'));
+            details.open = moreKeysOpen;
+            const url = fonts.find(item => item.name === font.value)?.url;
+            const status = element('p', 'studio-help');
+            status.setAttribute('role', 'status');
+            details.append(status);
+            let rendered = false;
+            async function showCharacters() {
+                if (rendered || !details.open) return;
+                rendered = true;
+                status.textContent = 'Loading additional characters…';
+                if (!characterCache.has(url)) {
+                    characterCache.set(url, legacyCharacters(url).catch(error => {
+                        characterCache.delete(url);
+                        throw error;
+                    }));
+                }
+                let groups;
+                try {
+                    groups = await characterCache.get(url);
+                } catch {
+                    status.textContent = 'Could not load additional characters. Close and reopen More characters to retry.';
+                    rendered = false;
+                    return;
+                }
+                if (!details.isConnected) return;
+                if (!groups.length) {
+                    status.textContent = 'No additional characters found in this font.';
+                    return;
+                }
+                status.remove();
+                const palette = element('div', 'studio-legacy-palette');
+                for (const [label, characters] of groups) {
+                    const keys = element('div', 'studio-keys');
+                    keys.setAttribute('role', 'group');
+                    keys.setAttribute('aria-label', label);
+                    for (const char of characters) {
+                        const code = 'U+' + char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+                        const control = keyButton('', char);
+                        control.classList.add('studio-legacy-key');
+                        control.title = 'Legacy character ' + code;
+                        control.setAttribute('aria-label', control.title);
+                        const glyph = element('span', 'studio-legacy-glyph', char);
+                        glyph.style.fontFamily = fontFamily;
+                        glyph.dataset.x = '';
+                        control.append(glyph, element('small', '', code));
+                        keys.append(control);
+                    }
+                    palette.append(element('div', 'studio-key-label', label), keys);
+                }
+                details.append(palette);
+            }
+            details.addEventListener('toggle', () => {
+                if (!details.isConnected) return;
+                moreKeysOpen = details.open;
+                showCharacters();
+            });
+            showCharacters();
+            return details;
         }
         function updateKeyboard() {
             keyboard.replaceChildren();
@@ -294,6 +383,7 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             }
             bottom.append(keyButton('Space', ' '), button('Backspace', () => type('', true)));
             keyboard.append(bottom);
+            if (legacy) keyboard.append(extraLegacyKeys(fontFamily));
             validate();
         }
         encoding.addEventListener('change', loadFonts);
