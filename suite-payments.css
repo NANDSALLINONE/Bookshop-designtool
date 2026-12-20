@@ -1,0 +1,39 @@
+@media screen {
+    .studio-dialog.ns-payments {width: min(880px, calc(100vw - 24px)); color: #202943}
+    .ns-payment-header {display: flex; justify-content: space-between; align-items: center; gap: 12px}
+    .ns-payments .ns-payment-header h2, .ns-payment-header h3 {margin: 0}
+    .ns-payments .ns-payment-header>button {white-space: nowrap}
+    .ns-payment-message {margin: 9px 0; color: #45536e; font-size: 14px}
+    .ns-payment-message:empty {display: none}
+    .ns-payment-plans {border: 0; margin: 15px 0; padding: 0; min-width: 0}
+    .ns-payment-plans legend {padding: 0 0 9px; font-weight: 700}
+    .ns-payment-plan-grid {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px}
+    .ns-payment-plan {display: flex; align-items: flex-start; gap: 8px; padding: 12px;
+        border: 1px solid #d4ddea; border-radius: 12px; background: #fff; cursor: pointer}
+    .ns-payment-plan:has(input:checked) {background: #f3efff; border-color: #7256d8; box-shadow: 0 0 0 1px #7256d8}
+    .ns-payment-plan input {width: auto; margin: 4px 0 0; accent-color: #5538cf}
+    .ns-payment-plan-copy {min-width: 0}
+    .ns-payment-plan-copy>strong {display: block; font-size: 17px; color: #252047}
+    .ns-payment-price {display: block; margin-top: 6px; font-size: 12px; color: #4c5873}
+    .ns-payment-price strong {font-size: 18px; color: #33216f}
+    .ns-payment-plan ul {margin: 9px 0 0; padding-left: 15px; font-size: 12px; line-height: 1.5}
+    .ns-payment-billing {padding: 11px 12px; border: 1px solid #d4ddea; border-radius: 10px}
+    .ns-payment-billing summary {cursor: pointer; font-size: 14px; font-weight: 700}
+    .ns-payment-field-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding-top: 10px}
+    .ns-payment-actions {display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0}
+    .ns-payment-actions .p {background: #5137ba; color: #fff; padding-inline: 14px}
+    .ns-payment-summary {font-size: 13px; margin: 0}
+    .ns-payment-history {padding-top: 13px; border-top: 1px solid #d4ddea}
+    .ns-payment-list {list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px}
+    .ns-payment-entry {display: flex; justify-content: space-between; gap: 8px; align-items: center;
+        padding: 9px 10px; border-radius: 8px; background: #eef2fa; font-size: 13px}
+    .ns-payment-entry small {display: block; margin-top: 3px; overflow-wrap: anywhere; color: #45536e}
+    .ns-payment-state {flex-shrink: 0; font-size: 12px; font-weight: 700; color: #503785}
+    .ns-payment-state[data-status=paid] {color: #185437}
+    .ns-payment-state[data-status=failed], .ns-payment-state[data-status=charged_back] {color: #9f2436}
+    @media (max-width: 620px) {
+        .ns-payment-plan-grid, .ns-payment-field-grid {grid-template-columns: 1fr}
+        .ns-payment-entry {align-items: flex-start}
+    }
+}
+@media print { .ns-payments {display: none !important} }
