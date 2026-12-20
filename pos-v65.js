@@ -100,6 +100,7 @@ init=function() {
    cards.className='suite-cards';
    const backup=node('div');backup.className='ns-home-actions';
    backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)));
+   nsSuitePayments.attach(backup,user,me.role==='admin');
    home.append(cards,backup);
    function card(kind,title,desc,fn) {
     const b=button('',fn);
