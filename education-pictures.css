@@ -251,3 +251,13 @@
     #edu-retry-shared {font-size:11px;min-height:26px;padding:2px 6px}
     .edu-shared-label {color:#553982;font-size:.67rem;margin-top:2px}
 }
+
+@media screen {
+    #edu-bulk[hidden] {display:none}
+    #v-education .edu-bulk-dialog {width:min(690px, calc(100vw - 2rem))}
+    .edu-bulk-row {display:grid;gap:.35rem;margin:.5rem 0;min-width:0}
+    .edu-bulk-row legend {overflow-wrap:anywhere}
+    #edu-bulk-fields,#edu-manage-fields {border:0;margin:0;padding:0;min-width:0;display:grid;gap:.45rem}
+    .edu-shared-manage {position:absolute;top:5px;right:5px;font-size:.72rem;padding:2px 6px}
+    .edu-shared-manage:focus-visible {z-index:1}
+}

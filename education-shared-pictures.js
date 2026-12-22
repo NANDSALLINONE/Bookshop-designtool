@@ -3,19 +3,21 @@
 const nsEducationShared = (() => {
     const table = 'educational_shared_pictures';
     const pageSize = 100;
+    const columns='id,title_si,title_en,title_ta,category,subject,grades';
+    const asPicture=row=>({
+        id:row.id, shared:true, titles:[row.title_si,row.title_en,row.title_ta],
+        category:row.category, subjects:row.subject?[row.subject]:[], grades:row.grades
+    });
 
     async function list() {
         const records = [];
         for (let offset = 0; ; offset += pageSize) {
             const {data,error} = await sb.from(table)
-                .select('id,title_si,title_en,title_ta,category,subject,grades')
+                .select(columns)
                 .order('created_at',{ascending:false}).order('id',{ascending:false})
                 .range(offset,offset+pageSize-1);
             if (error) throw error;
-            records.push(...data.map(row=>({
-                id:row.id, shared:true, titles:[row.title_si,row.title_en,row.title_ta],
-                category:row.category, subjects:row.subject?[row.subject]:[], grades:row.grades
-            })));
+            records.push(...data.map(asPicture));
             if (data.length<pageSize) return records;
         }
     }
@@ -43,10 +45,11 @@ const nsEducationShared = (() => {
             p_category:item.category, p_subject:item.subjects[0]||'', p_grades:item.grades,
             p_photo:encodeJpeg(image,2048,1500000), p_thumbnail:encodeJpeg(image,360,120000)
         });
-        if (!error) return;
-        // A timed-out response can leave a fully published row. Confirm by its original ID.
-        const existing=await sb.from(table).select('id').eq('id',item.id).maybeSingle();
+        if (!error) return {...item,shared:true};
+        // A timed-out response can leave a published row. Use the stored metadata if a retry finds it.
+        const existing=await sb.from(table).select(columns).eq('id',item.id).maybeSingle();
         if (existing.data?.id!==item.id) throw error;
+        return asPicture(existing.data);
     }
 
     async function read(id, thumbnail) {
@@ -56,5 +59,16 @@ const nsEducationShared = (() => {
         return URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
     }
 
-    return {list,publish,read};
+    async function editTitles(id,titles) {
+        const [title_si,title_en,title_ta]=titles;
+        const {data,error}=await sb.from(table).update({title_si,title_en,title_ta}).eq('id',id).select('id').maybeSingle();
+        if (error || !data) throw error || new Error('The shared picture is no longer editable.');
+    }
+
+    async function remove(id) {
+        const {data,error}=await sb.from(table).delete().eq('id',id).select('id').maybeSingle();
+        if (error || !data) throw error || new Error('The shared picture could not be deleted.');
+    }
+
+    return {list,publish,read,editTitles,remove};
 })();
