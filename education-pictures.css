@@ -243,3 +243,11 @@
 .edu-credits-list li p {margin:0}
 .edu-credits-list a {color:#423878}
 .edu-credit-url {font-size:8.5pt}
+
+@media screen {
+    #edu-share[hidden],#edu-retry-shared[hidden] {display:none}
+    #edu-shared-status:empty {display:none}
+    #edu-shared-status {width:100%}
+    #edu-retry-shared {font-size:11px;min-height:26px;padding:2px 6px}
+    .edu-shared-label {color:#553982;font-size:.67rem;margin-top:2px}
+}
