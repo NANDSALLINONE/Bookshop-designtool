@@ -144,6 +144,11 @@
                 </div>
                 <datalist id="edu-categories"></datalist>
                 <label>Subject <select id="edu-import-subject"></select></label>
+                <div class="edu-title-translation">
+                    <label><input id="edu-import-auto-title" type="checkbox" checked> Auto-translate titles</label>
+                    <button type="button" id="edu-import-translate">Translate titles</button>
+                </div>
+                <p id="edu-import-translation-status" role="status">Enter one title in Sinhala, English, or Tamil.</p>
                 <label>Sinhala title<input id="edu-import-si" lang="si" required maxlength="64"></label>
                 <label>English title<input id="edu-import-en" lang="en" required maxlength="64"></label>
                 <label>Tamil title<input id="edu-import-ta" lang="ta" required maxlength="64"></label>
@@ -164,7 +169,8 @@
                     <label>Category <input list="edu-categories" id="edu-bulk-category" maxlength="55" required></label>
                     <label>Grade <select id="edu-bulk-grade"></select></label>
                 </div>
-                <p class="edu-help">Optional Sinhala and Tamil titles can be entered for each picture.</p>
+                <p class="edu-help">Enter titles manually or translate the titles in this batch.</p>
+                <button type="button" id="edu-bulk-translate" disabled>Translate missing titles</button>
                 <div id="edu-bulk-rows"></div>
                 <p id="edu-bulk-status" role="status"></p>
                 <div class="edu-toolbar-actions">
@@ -715,6 +721,62 @@
         }
     }
 
+    const importFields=languages.map(lang=>find('import-'+lang));
+    let translationTimer, translationRequest, sourceInput;
+    const autoTitles=find('import-auto-title');
+    const translationStatus=find('import-translation-status');
+    const generatedTitles=new Map();
+
+    function cancelImportTranslation() {
+        clearTimeout(translationTimer);
+        translationRequest?.abort();
+    }
+
+    async function translateImportTitles(input) {
+        cancelImportTranslation();
+        const title=input?.value.trim();
+        if (!title) {translationStatus.textContent='Enter one title to translate.';return;}
+        sourceInput=input;
+        const controller=translationRequest=new AbortController();
+        const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(12000)]);
+        translationStatus.textContent='Suggesting titles…';
+        const result=await nsEducationOnline.translateTitles(title,input.lang,combined(),signal);
+        if (controller.signal.aborted || input.value.trim()!==title || !find('dialog').open) return;
+        for (const [index,field] of importFields.entries()) {
+            if (field===input || (field.value.trim() && generatedTitles.get(field)!==field.value)) continue;
+            field.value=result.titles[index]||'';
+            generatedTitles.set(field,field.value);
+        }
+        const missing=importFields.some(field=>!field.value.trim());
+        translationStatus.textContent=missing
+            ?'Some translations are unavailable. Enter the missing titles manually.'
+            :result.correction?'Review the suggested spelling: '+result.correction:'Review the translated titles before saving.';
+    }
+
+    function queueImportTranslation(input) {
+        cancelImportTranslation();
+        sourceInput=input;
+        generatedTitles.delete(input);
+        for (const [field,value] of generatedTitles) {
+            if (field.value===value) field.value='';
+        }
+        generatedTitles.clear();
+        if (autoTitles.checked&&input.value.trim()) translationTimer=setTimeout(()=>translateImportTitles(input),550);
+        else translationStatus.textContent='Enter one title to translate.';
+    }
+    for (const input of importFields) input.addEventListener('input',event=>{
+        if (!event.isComposing) queueImportTranslation(input);
+    });
+    autoTitles.onchange=()=>{
+        if (!autoTitles.checked) {cancelImportTranslation();translationStatus.textContent='Automatic translation is off.';return;}
+        const input=sourceInput?.value.trim()?sourceInput:importFields.find(field=>field.value.trim());
+        if (input) translateImportTitles(input);
+    };
+    find('import-translate').onclick=()=>translateImportTitles(
+        sourceInput?.value.trim()?sourceInput:importFields.find(field=>field.value.trim())
+    );
+    find('dialog').addEventListener('close',cancelImportTranslation);
+
     function openPictureForm(publish) {
         if (publish && !isAdmin()) return;
         publishMode=publish;
@@ -725,7 +787,11 @@
             : 'Imported pictures are saved on this device for this account.';
         find('save').textContent=publish ? 'Publish for everyone' : 'Save picture';
         find('import-online').hidden=publish;
+        cancelImportTranslation();
+        generatedTitles.clear();
+        sourceInput=undefined;
         find('form').reset();
+        translationStatus.textContent='Enter one title in Sinhala, English, or Tamil.';
         find('import-error').textContent = '';
         find('import-grade').value = find('grade').value;
         find('import-category').value = find('category').value;
@@ -747,17 +813,45 @@
     }
 
     const bulkForm=find('bulk-form'),bulkFiles=find('bulk-files'),bulkDialog=find('bulk-dialog');
-    const bulkStatus=find('bulk-status'),bulkSave=find('bulk-save');
+    const bulkStatus=find('bulk-status'),bulkSave=find('bulk-save'),bulkTranslate=find('bulk-translate');
+    let bulkTranslation;
+    bulkTranslate.onclick=async()=>{
+        const rows=[...find('bulk-rows').children];
+        if (!rows.length||bulkTranslate.disabled) return;
+        const controller=bulkTranslation=new AbortController();
+        const catalogue=combined();
+        bulkTranslate.disabled=true;
+        for (const [index,row] of rows.entries()) {
+            if (controller.signal.aborted) return;
+            const fields=[...row.querySelectorAll('input')];
+            const source=fields.find(input=>input.lang==='en'&&input.value.trim())||fields.find(input=>input.value.trim());
+            if (!source || fields.every(input=>input.value.trim())) continue;
+            bulkStatus.textContent=`Translating titles for picture ${index+1} of ${rows.length}…`;
+            const text=source.value.trim();
+            const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]);
+            const {titles}=await nsEducationOnline.translateTitles(text,source.lang,catalogue,signal);
+            if (controller.signal.aborted) return;
+            if (source.value.trim()!==text) continue;
+            fields.forEach((input,i)=>{if (!input.value.trim()&&titles[i]) input.value=titles[i];});
+        }
+        bulkTranslate.disabled=false;
+        bulkStatus.textContent=rows.some(row=>[...row.querySelectorAll('input')].some(input=>!input.value.trim()))
+            ?'Review the translations. Some titles can be entered manually.' : 'Review the translated titles before adding the pictures.';
+    };
+    bulkDialog.addEventListener('close',()=>bulkTranslation?.abort());
     find('import-bulk').onclick=()=>{
         bulkForm.reset();
         find('bulk-rows').replaceChildren();
+        bulkTranslate.disabled=true;
         bulkStatus.textContent='';
         find('bulk-category').value=find('category').value;
         find('bulk-grade').value=find('grade').value;
         bulkDialog.showModal();
     };
     bulkFiles.onchange=()=>{
+        bulkTranslation?.abort();
         const files=[...bulkFiles.files];
+        bulkTranslate.disabled=!files.length;
         find('bulk-rows').replaceChildren(...files.map(file=>{
             const row=node('fieldset','edu-bulk-row');
             row.append(node('legend','',file.name));
@@ -785,6 +879,7 @@
         const files=[...bulkFiles.files];
         const category=find('bulk-category').value.trim(),grade=Number(find('bulk-grade').value);
         if (!category || !files.length) {bulkStatus.textContent='Choose files and enter a category.';return;}
+        bulkTranslation?.abort();
         const account=owner,records=[],failed=[];
         const rows=[...find('bulk-rows').children];
         const group=[...find('category').options].find(option=>textKey(option.value)===textKey(category))?.value||category;
@@ -832,7 +927,10 @@
         } catch {
             records.forEach(record=>URL.revokeObjectURL(record.url));
             bulkStatus.textContent='Device storage could not save the batch. Try again.';
-        } finally {controls.forEach(control=>{control.disabled=false;});}
+        } finally {
+            controls.forEach(control=>{control.disabled=false;});
+            bulkTranslate.disabled=!bulkFiles.files.length;
+        }
     };
     find('picture-size-apply').onclick=()=>applyPictureSize(find('picture-width').valueAsNumber,find('picture-height').valueAsNumber);
     find('picture-size-reset').onclick=()=>{
@@ -846,7 +944,9 @@
         find('file').files=transfer.files;
         find('import-category').value='AI Illustrations';
         const language=/[\u0d80-\u0dff]/.test(art.name)?'si':/[\u0b80-\u0bff]/.test(art.name)?'ta':'en';
-        find('import-'+language).value=art.name;
+        const input=find('import-'+language);
+        input.value=art.name;
+        queueImportTranslation(input);
     });
     find('import').onclick = ()=>openPictureForm(false);
     find('online').onclick=()=>openOnlineSearch(Number(find('grade').value));
