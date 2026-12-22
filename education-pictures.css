@@ -205,3 +205,41 @@
     #edu-print-stage.edu-print-landscape .edu-sheet {page:ns-education-landscape}
     #edu-print-stage .edu-sheet:last-child {break-after:auto}
 }
+
+@media screen {
+    .edu-reference {display:flex;flex-wrap:wrap;gap:5px 12px}
+    .edu-reference a {color:inherit}
+    .edu-photo-source {
+        position:absolute;
+        right:7px;
+        top:7px;
+        display:grid;
+        place-items:center;
+        width:23px;
+        height:23px;
+        border:1px solid var(--edu-border);
+        border-radius:6px;
+        color:var(--edu-accent);
+        background:#fff;
+        text-decoration:none;
+        font-size:14px;
+        font-weight:700;
+    }
+    .edu-photo-source:hover,.edu-photo-source:focus-visible {border-color:var(--edu-accent)}
+    .edu-art:has(.edu-photo-thumbnail) {aspect-ratio:4/3}
+    .edu-photo-thumbnail {
+        width:100%;
+        height:100%;
+        border-radius:5px;
+        background-image:url("education-photos/thumbnails.jpg");
+        background-repeat:no-repeat;
+    }
+}
+.edu-credit-sheet {font:10pt/1.25 system-ui,sans-serif}
+.edu-credit-sheet h2 {margin:2mm 0;font:700 21pt system-ui,sans-serif}
+.edu-credit-sheet p {margin:0 0 2mm}
+.edu-credits-list {padding:0;margin:4mm 0;list-style:none}
+.edu-credits-list li {padding:1.4mm 0;border-top:.2mm solid #dbe1ee;overflow-wrap:anywhere}
+.edu-credits-list li p {margin:0}
+.edu-credits-list a {color:#423878}
+.edu-credit-url {font-size:8.5pt}

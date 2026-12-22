@@ -3,6 +3,21 @@
 (() => {
     const root = document.getElementById('v-education');
     const {categories, pictures, illustrate} = nsEducationCatalog;
+    const photos = nsEducationPhotoCatalog;
+    const photoThumbnails = new Map(photos.map((item,index)=>[item.id,index]));
+    const thumbnailColumns = 8;
+    const thumbnailRows = Math.ceil(photos.length/thumbnailColumns);
+    const illustrationSubjects = {
+        Environment:['Environmental Activities','Languages'],
+        'Plants & Animals':['Environmental Activities','Science'],
+        Health:['Health & Physical Education','Science'],
+        Science:['Science'],
+        Mathematics:['Mathematics'],
+        Geography:['Geography'],
+        ICT:['ICT'],
+        'Sri Lankan Life':['Environmental Activities','Civic Education','Languages']
+    };
+    for (const item of pictures) item.subjects = illustrationSubjects[item.category];
     const grades = Array.from({length:11},(_,i)=>i+1);
     const languages = ['si','en','ta'];
     const supportedImages = ['image/jpeg','image/png','image/webp'];
@@ -14,7 +29,7 @@
         <header class="edu-toolbar">
             <div>
                 <h1 id="edu-title">Educational Pictures</h1>
-                <p>Classroom pictures for Sri Lankan Grades 1–11</p>
+                <p>Photos and illustrations for Sri Lankan Grades 1–11</p>
             </div>
             <div class="edu-toolbar-actions">
                 <button type="button" id="edu-import">＋ Add picture</button>
@@ -27,14 +42,19 @@
                 <div class="edu-filters">
                     <label>Grade <select id="edu-grade"></select></label>
                     <label>Category <select id="edu-category"></select></label>
-                    <label class="edu-wide">Search pictures <input id="edu-query" type="search" placeholder="Search in any of the three languages"></label>
+                    <label>Subject <select id="edu-subject"></select></label>
+                    <label>Picture type <select id="edu-type"><option value="">All types</option><option value="photo">Real photos</option><option value="illustration">Illustrations</option><option value="import">My pictures</option></select></label>
+                    <label class="edu-wide">Search pictures <input id="edu-query" type="search" placeholder="Search in Sinhala, English or Tamil"></label>
                 </div>
                 <div class="edu-library-bar">
                     <small id="edu-count" role="status"></small>
                     <button type="button" id="edu-add-all">Add shown</button>
                 </div>
                 <div class="edu-gallery" id="edu-gallery"></div>
-                <a class="edu-reference" href="https://e-thaksalawa.moe.gov.lk/lcms/?lang=en" target="_blank" rel="noopener">Sri Lankan curriculum reference ↗</a>
+                <div class="edu-reference">
+                    <a href="https://e-thaksalawa.moe.gov.lk/lcms/?lang=en" target="_blank" rel="noopener">Curriculum reference ↗</a>
+                    <a href="education-photos/credits.html" target="_blank" rel="noopener">Photo credits ↗</a>
+                </div>
             </aside>
             <div class="edu-preview">
                 <header class="edu-preview-header">
@@ -70,6 +90,7 @@
                     <label class="edu-check"><input type="checkbox" id="edu-fill"> Repeat selection to fill last page</label>
                     <p class="edu-help">Size includes titles. Print at 100% scale on A4 for accurate dimensions.</p>
                     <p class="edu-warning" id="edu-warning" role="status"></p>
+                    <p class="edu-help" id="edu-credit-note" hidden>Printing adds a photo credits page after the picture sheets.</p>
                 </div>
                 <div class="edu-selection-header">
                     <h2 id="edu-selected-title">Selected pictures</h2>
@@ -90,6 +111,7 @@
                     <label>Category<input list="edu-categories" id="edu-import-category" required maxlength="55" placeholder="Choose or type a category"></label>
                 </div>
                 <datalist id="edu-categories"></datalist>
+                <label>Subject <select id="edu-import-subject"></select></label>
                 <label>Sinhala title<input id="edu-import-si" lang="si" required maxlength="64"></label>
                 <label>English title<input id="edu-import-en" lang="en" required maxlength="64"></label>
                 <label>Tamil title<input id="edu-import-ta" lang="ta" required maxlength="64"></label>
@@ -108,7 +130,8 @@
         return element;
     };
     const textKey = text => text.normalize('NFC').toLocaleLowerCase().trim();
-    const combined = () => [...pictures,...custom];
+    const combined = () => [...photos,...pictures,...custom];
+    const typeFor = item => item.credit ? 'photo' : item.file ? 'import' : 'illustration';
     const asOptions = (select, values, all) => {
         const previous = select.value;
         select.replaceChildren(...(all ? [new Option(all,'')] : []),
@@ -119,15 +142,28 @@
     asOptions(find('import-grade'),grades,'All grades');
 
     function updateCategories() {
-        const available = [...new Set([...categories,...custom.map(item=>item.category)])];
+        const items = combined();
+        const available = [...new Set([...categories,...items.map(item=>item.category)])].sort();
+        const subjects = [...new Set(items.flatMap(item=>item.subjects||[]))].sort();
         asOptions(find('category'),available,'All categories');
+        asOptions(find('subject'),subjects,'All subjects');
+        asOptions(find('import-subject'),subjects,'General / unassigned');
         find('categories').replaceChildren(...available.map(value=>new Option(value)));
     }
 
-    function imageFor(item) {
-        if (!item.file) return illustrate(item);
+    function imageFor(item, inGallery=false) {
+        if (item.draw) return illustrate(item);
+        if (inGallery && item.credit) {
+            const thumbnail = node('span','edu-photo-thumbnail');
+            const index = photoThumbnails.get(item.id);
+            const column = index%thumbnailColumns, row = Math.floor(index/thumbnailColumns);
+            thumbnail.style.backgroundSize = `${100*thumbnailColumns}% ${100*thumbnailRows}%`;
+            thumbnail.style.backgroundPosition = `${100*column/(thumbnailColumns-1)}% ${thumbnailRows>1?100*row/(thumbnailRows-1):0}%`;
+            thumbnail.setAttribute('aria-hidden','true');
+            return thumbnail;
+        }
         const image = node('img');
-        image.src = item.url;
+        image.src = item.file ? item.url : 'education-photos/'+item.id+'.jpg';
         image.alt = item.titles[1];
         return image;
     }
@@ -151,10 +187,13 @@
     function visiblePictures() {
         const grade = +find('grade').value;
         const category = find('category').value;
+        const subject = find('subject').value;
+        const type = find('type').value;
         const query = textKey(find('query').value);
         return combined().filter(item=>(!grade||item.grades.includes(grade)) &&
-            (!category||item.category===category) && (item.titles.some(title=>textKey(title).includes(query)) ||
-            textKey(item.category).includes(query)));
+            (!category||item.category===category) && (!subject||item.subjects?.includes(subject)) &&
+            (!type||typeFor(item)===type) &&
+            [...item.titles,item.category,...(item.subjects||[])].some(text=>textKey(text).includes(query)));
     }
 
     function renderGallery() {
@@ -172,11 +211,20 @@
             button.setAttribute('aria-label',item.titles[1]);
             button.addEventListener('click',()=>toggle(item));
             const illustration = node('div','edu-art');
-            illustration.append(imageFor(item));
+            illustration.append(imageFor(item,true));
             const caption = node('div','edu-card-caption');
             addCaption(caption,item,languages);
             button.append(illustration,caption);
             tile.append(button);
+            if (item.credit) {
+                const source = node('a','edu-photo-source','↗');
+                source.href = item.credit.source;
+                source.target = '_blank';
+                source.rel = 'noopener';
+                source.title = 'Photo source and licence';
+                source.setAttribute('aria-label','Photo source for '+item.titles[1]);
+                tile.append(source);
+            }
             if (item.file) {
                 const remove = node('button','edu-remove','×');
                 remove.type = 'button';
@@ -299,6 +347,7 @@
         find('warning').textContent = !layout.valid ? 'Enter a size that fits the A4 sheet and leaves room for the titles.'
             : `${layout.columns} × ${layout.rows} · Up to ${layout.capacity} pictures per page`;
         find('warning').classList.toggle('edu-invalid',!layout.valid);
+        find('credit-note').hidden = !items.some(item=>item.credit);
         find('prev').disabled = pageIndex===0;
         find('next').disabled = pageIndex+1>=pages.length;
         find('print').disabled = !pages.length || !!printStage;
@@ -366,13 +415,43 @@
         }
     }
 
+    function creditPages(layout, items) {
+        const credited = items.filter(item=>item.credit);
+        const perPage = layout.landscape ? 8 : 12;
+        const sheets = [];
+        for (let i=0; i<credited.length; i+=perPage) {
+            const sheet = makeSheet(layout,[],0);
+            sheet.classList.add('edu-credit-sheet');
+            sheet.setAttribute('aria-label','Photo credits');
+            const heading = node('h2','','Photo credits');
+            const description = node('p','','Licences apply to the individual photographs listed below. The photos were resized for printing.');
+            const list = node('ul','edu-credits-list');
+            for (const item of credited.slice(i,i+perPage)) {
+                const {author,license,licenseUrl,source,originalTitle} = item.credit;
+                const row = node('li');
+                const details = node('p');
+                const licenceLink = node('a','',license);
+                licenceLink.href = licenseUrl || source;
+                details.append(node('strong','',item.titles[1]),document.createTextNode(' · '+author+' · '),licenceLink);
+                const sourceLink = node('a','edu-credit-url',originalTitle+' · '+source);
+                sourceLink.href = source;
+                row.append(details,sourceLink);
+                list.append(row);
+            }
+            sheet.replaceChildren(heading,description,list);
+            sheets.push(sheet);
+        }
+        return sheets;
+    }
+
     async function printWorksheet() {
-        const layout = getLayout(), pages = pagesFor(layout,selectedPictures());
+        const items = selectedPictures();
+        const layout = getLayout(), pages = pagesFor(layout,items);
         if (printStage || !pages.length) return;
         const stage = node('div',layout.landscape?'edu-print-landscape':'');
         stage.id = 'edu-print-stage';
         stage.setAttribute('aria-hidden','true');
-        stage.append(...pages.map((items,index)=>makeSheet(layout,items,index)));
+        stage.append(...pages.map((pictures,index)=>makeSheet(layout,pictures,index)),...creditPages(layout,items));
         const cleanup = ()=>{
             stage.remove();
             document.body.classList.remove('edu-printing');
@@ -400,6 +479,7 @@
         find('import-error').textContent = '';
         find('import-grade').value = find('grade').value;
         find('import-category').value = find('category').value;
+        find('import-subject').value = find('subject').value;
         find('dialog').showModal();
     };
     find('cancel').onclick = ()=>find('dialog').close();
@@ -412,6 +492,7 @@
         const titles = languages.map(lang=>find('import-'+lang).value.trim());
         const category = find('import-category').value.trim();
         const grade = +find('import-grade').value;
+        const subject = find('import-subject').value;
         if (!file || !supportedImages.includes(file.type) || file.size>maxCustomBytes) {
             error.textContent = 'Choose a PNG, JPG or WebP image no larger than 8 MB.';
             return;
@@ -427,14 +508,17 @@
             const image = new Image();
             image.src = url;
             await image.decode();
-            const matching = [...categories,...custom.map(item=>item.category)].find(name=>textKey(name)===textKey(category));
-            const record = {id:crypto.randomUUID(),owner,titles,category:matching||category,grades:grade?[grade]:grades,file};
+            const matching = [...find('category').options].find(option=>textKey(option.value)===textKey(category));
+            const record = {id:crypto.randomUUID(),owner,titles,category:matching?.value||category,
+                grades:grade?[grade]:grades,subjects:subject?[subject]:[],file};
             await transaction('readwrite',store=>store.add(record));
             custom.push({...record,url});
             selected.add(record.id);
             updateCategories();
             find('category').value = record.category;
             find('grade').value = grade||'';
+            find('subject').value = subject;
+            find('type').value = 'import';
             find('query').value = '';
             renderGallery();
             renderWorksheet();
@@ -447,7 +531,12 @@
         }
     });
 
-    for (const id of ['grade','category','query']) find(id).addEventListener('input',renderGallery);
+    for (const id of ['grade','category','subject','type','query']) {
+        find(id).addEventListener('input',()=>{
+            find('gallery').scrollTop = 0;
+            renderGallery();
+        });
+    }
     for (const id of ['orientation','size','width','height','si','en','ta','borders','fill']) {
         find(id).addEventListener('input',()=>{pageIndex=0;renderWorksheet();});
     }
