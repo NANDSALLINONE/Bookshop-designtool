@@ -43,7 +43,7 @@ async function init(user, designAccess) {
 
     const allowed = me.role === 'admin' ? Object.keys(PRODUCTS) : (me.products?.length ? me.products.filter(p => Object.hasOwn(PRODUCTS, p)) : ['name_sticker']);
     const tabs = [...allowed.map(p => [p, PRODUCTS[p]]),
-        ['cv', 'CV Editor'], ['dsn', 'Template Library'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
+        ['cv', 'CV Editor'], ['education', 'Educational Pictures'], ['dsn', 'Template Library'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
     $('dp').innerHTML = allowed.filter(p => p !== 'shapes').map(p => `<option value="${p}">${PRODUCTS[p]}</option>`).join('');
     if (me.role !== 'admin')
         $('dvl').classList.add('hide');
@@ -85,7 +85,7 @@ async function loadAll() {
 }
 function tab(t) {
     const view = t === 'shapes' ? 'shp' : t in PRODUCTS ? 'des' : t;
-    ['des', 'dsn', 'fnt', 'usr', 'shp', 'cv'].forEach(x => $('v-' + x).classList.toggle('hide', x !== view));
+    ['des', 'dsn', 'fnt', 'usr', 'shp', 'cv', 'education'].forEach(x => $('v-' + x).classList.toggle('hide', x !== view));
     document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.id === 't-' + t));
     if ((t === 'name_sticker' || t === 'cover') && mode !== t)
         setMode(t);

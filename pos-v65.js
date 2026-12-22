@@ -46,7 +46,7 @@ function syncNav(t) {
   if(b.id==='t-'+t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
  }
  const menu=el('project-menu');
- menu.hidden=workspace!=='design';
+ menu.hidden=workspace!=='design'||t==='education';
  menu.open=false;
  document.querySelector('.ui').dataset.workspace=workspace;
  window.dispatchEvent(new CustomEvent('ns-workspace',{detail:t}));

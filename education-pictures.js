@@ -1,0 +1,475 @@
+'use strict';
+
+(() => {
+    const root = document.getElementById('v-education');
+    const {categories, pictures, illustrate} = nsEducationCatalog;
+    const grades = Array.from({length:11},(_,i)=>i+1);
+    const languages = ['si','en','ta'];
+    const supportedImages = ['image/jpeg','image/png','image/webp'];
+    const maxCustomBytes = 8 * 1024 * 1024;
+    const selected = new Set();
+    let custom = [], pageIndex = 0, printStage, database, owner;
+    const find = id => document.getElementById('edu-' + id);
+    root.innerHTML = `
+        <header class="edu-toolbar">
+            <div>
+                <h1 id="edu-title">Educational Pictures</h1>
+                <p>Classroom pictures for Sri Lankan Grades 1–11</p>
+            </div>
+            <div class="edu-toolbar-actions">
+                <button type="button" id="edu-import">＋ Add picture</button>
+                <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
+            </div>
+        </header>
+        <div class="edu-work">
+            <aside class="edu-browser" aria-label="Picture collection">
+                <h2>Picture collection</h2>
+                <div class="edu-filters">
+                    <label>Grade <select id="edu-grade"></select></label>
+                    <label>Category <select id="edu-category"></select></label>
+                    <label class="edu-wide">Search pictures <input id="edu-query" type="search" placeholder="Search in any of the three languages"></label>
+                </div>
+                <div class="edu-library-bar">
+                    <small id="edu-count" role="status"></small>
+                    <button type="button" id="edu-add-all">Add shown</button>
+                </div>
+                <div class="edu-gallery" id="edu-gallery"></div>
+                <a class="edu-reference" href="https://e-thaksalawa.moe.gov.lk/lcms/?lang=en" target="_blank" rel="noopener">Sri Lankan curriculum reference ↗</a>
+            </aside>
+            <div class="edu-preview">
+                <header class="edu-preview-header">
+                    <h2>Sheet preview</h2>
+                    <div aria-label="Preview pages" class="edu-pagination">
+                        <button type="button" id="edu-prev" aria-label="Previous page">‹</button>
+                        <span id="edu-page-count"></span>
+                        <button type="button" id="edu-next" aria-label="Next page">›</button>
+                    </div>
+                </header>
+                <div class="edu-stage" id="edu-stage" aria-label="A4 page preview"></div>
+            </div>
+            <aside class="edu-properties" aria-label="A4 settings">
+                <h2>A4 layout</h2>
+                <div class="edu-options">
+                    <label>Orientation
+                        <select id="edu-orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+                    </label>
+                    <label>Picture size
+                        <select id="edu-size"><option value="55,40">Small · 55 × 40 mm</option><option value="80,60" selected>Medium · 80 × 60 mm</option><option value="120,90">Large · 120 × 90 mm</option><option value="custom">Custom size</option></select>
+                    </label>
+                    <div class="edu-dimensions" id="edu-dimensions" hidden>
+                        <label>Width (mm)<input type="number" id="edu-width" min="30" max="277" step="any" value="80"></label>
+                        <label>Height (mm)<input type="number" id="edu-height" min="25" max="277" step="any" value="60"></label>
+                    </div>
+                    <fieldset>
+                        <legend>Title languages</legend>
+                        <label class="edu-check"><input type="checkbox" id="edu-si" checked> <span lang="si">සිංහල</span></label>
+                        <label class="edu-check"><input type="checkbox" id="edu-en" checked> English</label>
+                        <label class="edu-check"><input type="checkbox" id="edu-ta" checked> <span lang="ta">தமிழ்</span></label>
+                    </fieldset>
+                    <label class="edu-check"><input type="checkbox" id="edu-borders" checked> Show cutting borders</label>
+                    <label class="edu-check"><input type="checkbox" id="edu-fill"> Repeat selection to fill last page</label>
+                    <p class="edu-help">Size includes titles. Print at 100% scale on A4 for accurate dimensions.</p>
+                    <p class="edu-warning" id="edu-warning" role="status"></p>
+                </div>
+                <div class="edu-selection-header">
+                    <h2 id="edu-selected-title">Selected pictures</h2>
+                    <button type="button" id="edu-clear" disabled>Clear</button>
+                </div>
+                <ul id="edu-selected" class="edu-selection" aria-labelledby="edu-selected-title"></ul>
+            </aside>
+        </div>
+        <dialog id="edu-dialog" class="studio-dialog edu-dialog" aria-labelledby="edu-dialog-title">
+            <form id="edu-form">
+                <h2 id="edu-dialog-title">Add to your picture collection</h2>
+                <p>Imported pictures are saved on this device for this account.</p>
+                <label>Image (PNG, JPG or WebP up to 8 MB)
+                    <input type="file" id="edu-file" accept="image/png,image/jpeg,image/webp" required>
+                </label>
+                <div class="edu-filters">
+                    <label>Grade<select id="edu-import-grade"></select></label>
+                    <label>Category<input list="edu-categories" id="edu-import-category" required maxlength="55" placeholder="Choose or type a category"></label>
+                </div>
+                <datalist id="edu-categories"></datalist>
+                <label>Sinhala title<input id="edu-import-si" lang="si" required maxlength="64"></label>
+                <label>English title<input id="edu-import-en" lang="en" required maxlength="64"></label>
+                <label>Tamil title<input id="edu-import-ta" lang="ta" required maxlength="64"></label>
+                <p class="edu-warning" id="edu-import-error" role="status"></p>
+                <div class="edu-toolbar-actions">
+                    <button type="button" id="edu-cancel">Cancel</button>
+                    <button type="submit" id="edu-save" class="p">Save picture</button>
+                </div>
+            </form>
+        </dialog>`;
+
+    const node = (tag, name, content) => {
+        const element = document.createElement(tag);
+        if (name) element.className = name;
+        if (content) element.textContent = content;
+        return element;
+    };
+    const textKey = text => text.normalize('NFC').toLocaleLowerCase().trim();
+    const combined = () => [...pictures,...custom];
+    const asOptions = (select, values, all) => {
+        const previous = select.value;
+        select.replaceChildren(...(all ? [new Option(all,'')] : []),
+            ...values.map(value=>new Option(typeof value==='number' ? 'Grade '+value : value,value)));
+        if ([...select.options].some(option=>option.value===previous)) select.value = previous;
+    };
+    asOptions(find('grade'),grades,'All grades');
+    asOptions(find('import-grade'),grades,'All grades');
+
+    function updateCategories() {
+        const available = [...new Set([...categories,...custom.map(item=>item.category)])];
+        asOptions(find('category'),available,'All categories');
+        find('categories').replaceChildren(...available.map(value=>new Option(value)));
+    }
+
+    function imageFor(item) {
+        if (!item.file) return illustrate(item);
+        const image = node('img');
+        image.src = item.url;
+        image.alt = item.titles[1];
+        return image;
+    }
+
+    function addCaption(parent, item, activeLanguages) {
+        for (const [index, lang] of languages.entries()) {
+            if (!activeLanguages.includes(lang)) continue;
+            const line = node('span','',item.titles[index]);
+            line.lang = lang;
+            parent.append(line);
+        }
+    }
+
+    function toggle(item) {
+        if (selected.has(item.id)) selected.delete(item.id);
+        else selected.add(item.id);
+        pageIndex = 0;
+        renderWorksheet();
+    }
+
+    function visiblePictures() {
+        const grade = +find('grade').value;
+        const category = find('category').value;
+        const query = textKey(find('query').value);
+        return combined().filter(item=>(!grade||item.grades.includes(grade)) &&
+            (!category||item.category===category) && (item.titles.some(title=>textKey(title).includes(query)) ||
+            textKey(item.category).includes(query)));
+    }
+
+    function renderGallery() {
+        const items = visiblePictures();
+        const gallery = find('gallery');
+        find('count').textContent = `${items.length} picture${items.length===1?'':'s'}`;
+        find('add-all').disabled = !items.some(item=>!selected.has(item.id));
+        gallery.replaceChildren();
+        if (!items.length) gallery.append(node('p','edu-help','No pictures match these filters.'));
+        for (const item of items) {
+            const tile = node('div','edu-tile');
+            const button = node('button','edu-pick');
+            button.type = 'button';
+            button.dataset.picture = item.id;
+            button.setAttribute('aria-label',item.titles[1]);
+            button.addEventListener('click',()=>toggle(item));
+            const illustration = node('div','edu-art');
+            illustration.append(imageFor(item));
+            const caption = node('div','edu-card-caption');
+            addCaption(caption,item,languages);
+            button.append(illustration,caption);
+            tile.append(button);
+            if (item.file) {
+                const remove = node('button','edu-remove','×');
+                remove.type = 'button';
+                remove.setAttribute('aria-label','Delete imported picture '+item.titles[1]);
+                remove.title = 'Delete imported picture';
+                remove.addEventListener('click',async ()=>{
+                    if (!window.confirm(`Delete “${item.titles[1]}” from this device?`)) return;
+                    try {
+                        await transaction('readwrite',store=>store.delete(item.id));
+                        selected.delete(item.id);
+                        custom = custom.filter(candidate=>candidate.id!==item.id);
+                        URL.revokeObjectURL(item.url);
+                        updateCategories();
+                        renderGallery();
+                        renderWorksheet();
+                        find('import').focus();
+                    } catch { nsNotify('The picture could not be deleted.'); }
+                });
+                tile.append(remove);
+            }
+            gallery.append(tile);
+        }
+        reflectSelection();
+    }
+
+    function reflectSelection() {
+        for (const button of find('gallery').querySelectorAll('[data-picture]')) {
+            button.setAttribute('aria-pressed',String(selected.has(button.dataset.picture)));
+        }
+        find('add-all').disabled = !visiblePictures().some(item=>!selected.has(item.id));
+    }
+
+    // Each cell's outside dimensions include its title and optional cutting border.
+    function getLayout() {
+        const landscape = find('orientation').value==='landscape';
+        const [pageWidth,pageHeight] = landscape ? [297,210] : [210,297];
+        const size = find('size').value;
+        find('dimensions').hidden = size!=='custom';
+        const [width,height] = size==='custom'
+            ? [find('width').valueAsNumber,find('height').valueAsNumber] : size.split(',').map(Number);
+        const captions = languages.filter(lang=>find(lang).checked);
+        const margin = 8, gap = 4;
+        const minHeight = captions.length ? Math.max(25,13+4.5*captions.length) : 25;
+        const valid = width>=30 && height>=minHeight && width<=pageWidth-2*margin && height<=pageHeight-2*margin;
+        const columns = valid ? Math.floor((pageWidth-2*margin+gap)/(width+gap)) : 0;
+        const rows = valid ? Math.floor((pageHeight-2*margin+gap)/(height+gap)) : 0;
+        return {width,height,pageWidth,pageHeight,landscape,captions,margin,gap,columns,rows,valid,
+            capacity:columns*rows,borders:find('borders').checked};
+    }
+
+    function makeSheet(layout, items, index) {
+        const sheet = node('div','edu-sheet');
+        sheet.setAttribute('aria-label',`A4 page ${index+1}`);
+        sheet.style.setProperty('--edu-page-w',layout.pageWidth+'mm');
+        sheet.style.setProperty('--edu-page-h',layout.pageHeight+'mm');
+        sheet.style.setProperty('--edu-margin',layout.margin+'mm');
+        if (!items.length) {
+            sheet.append(node('p','edu-empty','Select pictures from the collection.'));
+            return sheet;
+        }
+        const grid = node('div','edu-sheet-grid');
+        grid.style.gridTemplateColumns = `repeat(${layout.columns}, ${layout.width}mm)`;
+        grid.style.gridAutoRows = layout.height+'mm';
+        grid.style.gap = layout.gap+'mm';
+        for (const item of items) {
+            const figure = node('figure',layout.borders?'edu-figure edu-cut':'edu-figure');
+            const artwork = node('div','edu-figure-art');
+            artwork.append(imageFor(item));
+            figure.append(artwork);
+            if (layout.captions.length) {
+                const caption = node('figcaption');
+                const fontSize = Math.min(13, Math.max(7.5, layout.width*.28));
+                caption.style.fontSize = fontSize+'pt';
+                figure.style.setProperty('--edu-caption-max',Math.min(layout.height*.48, layout.captions.length*5.6+1)+'mm');
+                addCaption(caption,item,layout.captions);
+                figure.append(caption);
+            }
+            grid.append(figure);
+        }
+        sheet.append(grid);
+        return sheet;
+    }
+
+    function fitTitles(container) {
+        for (const caption of container.querySelectorAll('.edu-figure figcaption')) {
+            const base = parseFloat(caption.dataset.fontSize || caption.style.fontSize);
+            caption.dataset.fontSize = base;
+            caption.style.fontSize = base+'pt';
+            for (let font=base-.5; caption.scrollHeight>caption.clientHeight+1 && font>=5; font-=.5) {
+                caption.style.fontSize = font+'pt';
+            }
+        }
+    }
+
+    function pagesFor(layout, items) {
+        if (!layout.capacity || !items.length) return [];
+        const pages = [];
+        for (let i=0; i<items.length; i+=layout.capacity) pages.push(items.slice(i,i+layout.capacity));
+        const last = pages.at(-1);
+        if (find('fill').checked) {
+            for (let i=0; last.length<layout.capacity; i++) last.push(items[i%items.length]);
+        }
+        return pages;
+    }
+
+    function selectedPictures() {
+        const all = new Map(combined().map(item=>[item.id,item]));
+        return [...selected].map(id=>all.get(id)).filter(Boolean);
+    }
+
+    function renderWorksheet() {
+        reflectSelection();
+        const items = selectedPictures();
+        const layout = getLayout();
+        const pages = pagesFor(layout,items);
+        pageIndex = Math.min(pageIndex,Math.max(0,pages.length-1));
+        const stage = find('stage');
+        stage.replaceChildren(makeSheet(layout,pages[pageIndex]||[],pageIndex));
+        find('page-count').textContent = pages.length ? `${pageIndex+1} / ${pages.length}` : '—';
+        find('warning').textContent = !layout.valid ? 'Enter a size that fits the A4 sheet and leaves room for the titles.'
+            : `${layout.columns} × ${layout.rows} · Up to ${layout.capacity} pictures per page`;
+        find('warning').classList.toggle('edu-invalid',!layout.valid);
+        find('prev').disabled = pageIndex===0;
+        find('next').disabled = pageIndex+1>=pages.length;
+        find('print').disabled = !pages.length || !!printStage;
+        find('clear').disabled = !items.length;
+        find('selected-title').textContent = `Selected pictures (${items.length})`;
+        find('selected').replaceChildren(...items.map(item=>{
+            const row = node('li');
+            const title = node('span','',item.titles[1]);
+            const remove = node('button','','×');
+            remove.type = 'button';
+            remove.setAttribute('aria-label','Remove '+item.titles[1]+' from sheet');
+            remove.addEventListener('click',()=>{
+                toggle(item);
+                (find('selected').querySelector('button') || find('import')).focus();
+            });
+            row.append(title,remove);
+            return row;
+        }));
+        fitPreview();
+        document.fonts.ready.then(()=>{if (stage.offsetWidth) fitTitles(stage);});
+    }
+
+    function fitPreview() {
+        const stage = find('stage'), sheet = stage.firstElementChild;
+        if (sheet && stage.clientWidth) {
+            const availableWidth = Math.max(1,stage.clientWidth-32);
+            const availableHeight = Math.max(1,stage.clientHeight-32);
+            sheet.style.zoom = String(Math.min(1,availableWidth/sheet.offsetWidth,availableHeight/sheet.offsetHeight));
+        }
+    }
+
+    function transaction(mode, run) {
+        database ??= new Promise((resolve,reject)=>{
+            const request = indexedDB.open('ns-educational-pictures',1);
+            request.onupgradeneeded = () => {
+                const store = request.result.createObjectStore('pictures',{keyPath:'id'});
+                store.createIndex('owner','owner');
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        return database.then(db=>new Promise((resolve,reject)=>{
+            const work = db.transaction('pictures',mode);
+            const request = run(work.objectStore('pictures'));
+            work.oncomplete = ()=>resolve(request.result);
+            work.onabort = ()=>reject(work.error);
+        }));
+    }
+
+    async function loadCollection(account) {
+        for (const item of custom) URL.revokeObjectURL(item.url);
+        custom = [];
+        selected.clear();
+        renderGallery();
+        renderWorksheet();
+        try {
+            const records = await transaction('readonly',store=>store.index('owner').getAll(account));
+            if (owner!==account) return;
+            custom = records.map(item=>({...item,url:URL.createObjectURL(item.file)}));
+            updateCategories();
+            renderGallery();
+            renderWorksheet();
+        } catch {
+            nsNotify('The local picture collection could not be opened. Built-in pictures are available.');
+        }
+    }
+
+    async function printWorksheet() {
+        const layout = getLayout(), pages = pagesFor(layout,selectedPictures());
+        if (printStage || !pages.length) return;
+        const stage = node('div',layout.landscape?'edu-print-landscape':'');
+        stage.id = 'edu-print-stage';
+        stage.setAttribute('aria-hidden','true');
+        stage.append(...pages.map((items,index)=>makeSheet(layout,items,index)));
+        const cleanup = ()=>{
+            stage.remove();
+            document.body.classList.remove('edu-printing');
+            printStage = undefined;
+            find('print').disabled = !pagesFor(getLayout(),selectedPictures()).length;
+            window.removeEventListener('afterprint',cleanup);
+        };
+        printStage = stage;
+        find('print').disabled = true;
+        document.body.append(stage);
+        try {
+            await Promise.all([document.fonts.ready,...[...stage.querySelectorAll('img')].map(img=>img.decode())]);
+            fitTitles(stage);
+            window.addEventListener('afterprint',cleanup,{once:true});
+            document.body.classList.add('edu-printing');
+            window.print();
+        } catch {
+            cleanup();
+            nsNotify('The picture sheet could not be printed.');
+        }
+    }
+
+    find('import').onclick = () => {
+        find('form').reset();
+        find('import-error').textContent = '';
+        find('import-grade').value = find('grade').value;
+        find('import-category').value = find('category').value;
+        find('dialog').showModal();
+    };
+    find('cancel').onclick = ()=>find('dialog').close();
+    find('form').addEventListener('submit',async event=>{
+        event.preventDefault();
+        const save = find('save');
+        if (save.disabled) return;
+        const error = find('import-error');
+        const file = find('file').files[0];
+        const titles = languages.map(lang=>find('import-'+lang).value.trim());
+        const category = find('import-category').value.trim();
+        const grade = +find('import-grade').value;
+        if (!file || !supportedImages.includes(file.type) || file.size>maxCustomBytes) {
+            error.textContent = 'Choose a PNG, JPG or WebP image no larger than 8 MB.';
+            return;
+        }
+        if (!category || titles.some(title=>!title)) {
+            error.textContent = 'Enter a category and the three picture titles.';
+            return;
+        }
+        save.disabled = true;
+        error.textContent = '';
+        const url = URL.createObjectURL(file);
+        try {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const matching = [...categories,...custom.map(item=>item.category)].find(name=>textKey(name)===textKey(category));
+            const record = {id:crypto.randomUUID(),owner,titles,category:matching||category,grades:grade?[grade]:grades,file};
+            await transaction('readwrite',store=>store.add(record));
+            custom.push({...record,url});
+            selected.add(record.id);
+            updateCategories();
+            find('category').value = record.category;
+            find('grade').value = grade||'';
+            find('query').value = '';
+            renderGallery();
+            renderWorksheet();
+            find('dialog').close();
+        } catch {
+            URL.revokeObjectURL(url);
+            error.textContent = 'Could not save this picture. Check that it opens and that device storage is available.';
+        } finally {
+            save.disabled = false;
+        }
+    });
+
+    for (const id of ['grade','category','query']) find(id).addEventListener('input',renderGallery);
+    for (const id of ['orientation','size','width','height','si','en','ta','borders','fill']) {
+        find(id).addEventListener('input',()=>{pageIndex=0;renderWorksheet();});
+    }
+    find('add-all').onclick = ()=>{
+        visiblePictures().forEach(item=>selected.add(item.id));
+        pageIndex=0;
+        renderWorksheet();
+    };
+    find('clear').onclick = ()=>{selected.clear();renderWorksheet();};
+    find('prev').onclick = ()=>{pageIndex=Math.max(0,pageIndex-1);renderWorksheet();};
+    find('next').onclick = ()=>{pageIndex++;renderWorksheet();};
+    find('print').onclick = printWorksheet;
+    new ResizeObserver(fitPreview).observe(find('stage'));
+    window.addEventListener('ns-workspace',event=>{
+        if (event.detail!=='education') return;
+        const account = me?.id;
+        if (account && owner!==account) {
+            owner = account;
+            loadCollection(account);
+        } else renderWorksheet();
+    });
+    updateCategories();
+    renderGallery();
+    renderWorksheet();
+})();
