@@ -4,9 +4,9 @@ const cors={
     'Access-Control-Allow-Methods':'POST, OPTIONS'
 };
 const presets={
-    education:{size:'1536x1024',brief:'A single, clear educational illustration for a Sri Lankan school worksheet. Put the main subject prominently on a simple background. Keep it suitable for children, and do not include labels, letters or numbers.'},
-    name_sticker:{size:'1536x768',brief:'A wide 2:1 printable school name-sticker background. Keep the left two-thirds pale, quiet and uncluttered for editable dark text. Place the main illustration toward the right edge. Do not include any text, letters, logos or watermarks.'},
-    cover:{size:'1088x1536',brief:'A portrait A4-style printable school notebook front-cover background. Add attractive artwork around the edges, leaving a light and uncluttered writable panel across the middle. Do not include any text, letters, logos or watermarks.'}
+    education:{freeSize:[1024,672],size:'1536x1024',brief:'A single, clear educational illustration for a Sri Lankan school worksheet. Put the main subject prominently on a simple background. Keep it suitable for children, and do not include labels, letters or numbers.'},
+    name_sticker:{freeSize:[1024,512],size:'1536x768',brief:'A wide 2:1 printable school name-sticker background. Keep the left two-thirds pale, quiet and uncluttered for editable dark text. Place the main illustration toward the right edge. Do not include any text, letters, logos or watermarks.'},
+    cover:{freeSize:[768,1088],size:'1088x1536',brief:'A portrait A4-style printable school notebook front-cover background. Add attractive artwork around the edges, leaving a light and uncluttered writable panel across the middle. Do not include any text, letters, logos or watermarks.'}
 } as const;
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{...cors,'Cache-Control':'no-store'}});
 const timeout=(ms=8000)=>({signal:AbortSignal.timeout(ms)});
@@ -38,9 +38,15 @@ Deno.serve(async request=>{
             const access=await fetch(base+'/rest/v1/suite_access?select=design&user_id=eq.'+id,{headers,...timeout()});
             if (!access.ok||(await access.json())[0]?.design===false) return json({error:'Design Studio access is required.'},403);
         }
-        const key=env('SUITE_IMAGE_OPENAI_API_KEY');
-        if (data.action==='status') return json({enabled:Boolean(key)});
-        if (!key) return json({error:'AI image generation needs a provider key configured by your administrator.'},503);
+        const cfAccount=env('SUITE_IMAGE_CLOUDFLARE_ACCOUNT_ID');
+        const cfToken=env('SUITE_IMAGE_CLOUDFLARE_API_TOKEN');
+        const free=Boolean(cfAccount&&/^[a-f0-9]{32}$/i.test(cfAccount)&&cfToken);
+        const key=env('SUITE_IMAGE_ENABLE_PAID')==='true'?env('SUITE_IMAGE_OPENAI_API_KEY'):undefined;
+        if (data.action==='status') return json({enabled:free,free,paid:Boolean(key)});
+        const provider=data.provider??'free';
+        if (provider!=='free'&&provider!=='paid') return json({error:'Choose a supported image provider.'},400);
+        if (provider==='free'&&!free) return json({error:'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.'},503);
+        if (provider==='paid'&&!key) return json({error:'Paid generation is disabled.'},503);
         const prompt=typeof data.prompt==='string'?data.prompt.trim():'';
         if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);
 
@@ -51,20 +57,38 @@ Deno.serve(async request=>{
         if (!reserve.ok) return json({error:'The generation limit could not be checked. Try later.'},503);
         if (await reserve.json()!==true) return json({error:'The daily image generation limit has been reached. Try again tomorrow.'},429);
 
-        const upstream=await fetch('https://api.openai.com/v1/images/generations',{
-            method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-            body:JSON.stringify({
-                model:'gpt-image-2.6-flare',prompt:preset.brief+' Illustration request: '+prompt,
-                size:preset.size,n:1,quality:'medium',output_format:'jpeg',output_compression:82
-            }),...timeout(115000)
-        });
-        if (upstream.status===400) return json({error:'The image could not be generated. Try a different description.'},422);
-        if (!upstream.ok) return json({error:'The image provider is unavailable. Try again later.'},502);
-        const image=(await upstream.json())?.data?.[0]?.b64_json;
-        if (typeof image!=='string'||image.length>6000000||!image.startsWith('/9j/')) {
-            return json({error:'The provider did not return a usable image.'},502);
+        const brief=preset.brief+' Illustration request: '+prompt;
+        let response:Response;
+        if (provider==='free') {
+            const [width,height]=preset.freeSize;
+            const form=new FormData();
+            form.set('prompt',brief);
+            form.set('width',String(width));
+            form.set('height',String(height));
+            response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+cfAccount+'/ai/run/@cf/black-forest-labs/flux-2-klein-4b',{
+                method:'POST',headers:{Authorization:'Bearer '+cfToken},body:form,...timeout(95000)
+            });
+        } else {
+            response=await fetch('https://api.openai.com/v1/images/generations',{
+                method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+                body:JSON.stringify({
+                    model:'gpt-image-2.6-flare',prompt:brief,size:preset.size,
+                    n:1,quality:'medium',output_format:'jpeg',output_compression:82
+                }),...timeout(115000)
+            });
         }
-        return json({image});
+        const result=await response.json().catch(()=>null);
+        if (provider==='free'&&response.status===429) {
+            const exhausted=Array.isArray(result?.errors)&&result.errors.some((error:{code:number})=>error?.code===3036);
+            return json({error:exhausted?'The Cloudflare free allowance is used up for today. Try again after the daily reset.':'The free image service is busy. Try again later.'},429);
+        }
+        if (response.status===400) return json({error:'The image could not be generated. Try a different description.'},422);
+        if (!response.ok) return json({error:'The image provider is unavailable. Try again later.'},502);
+        const image=provider==='free'?result?.result?.image:result?.data?.[0]?.b64_json;
+        const mime=typeof image==='string'&&image.startsWith('/9j/')?'image/jpeg'
+            :typeof image==='string'&&image.startsWith('iVBORw0KGgo')?'image/png':null;
+        if (!mime||image.length>6000000) return json({error:'The provider did not return a usable image.'},502);
+        return json({image,mime});
     } catch {
         return json({error:'Image generation did not finish. Try again later.'},502);
     }

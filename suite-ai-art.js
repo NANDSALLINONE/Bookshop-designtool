@@ -24,6 +24,12 @@ const nsSuiteArt=(()=>{
             <form>
                 <h2 id="suite-ai-art-title"></h2>
                 <label>Describe the artwork <textarea name="prompt" rows="3" maxlength="600" required></textarea></label>
+                <label data-ai-provider hidden>Image provider
+                    <select name="provider">
+                        <option value="free">Free · Cloudflare Workers AI</option>
+                        <option value="paid">Paid · OpenAI</option>
+                    </select>
+                </label>
                 <button class="p" type="submit">Generate image</button>
                 <p role="status" aria-live="polite"></p>
                 <div data-ai-result hidden>
@@ -39,14 +45,21 @@ const nsSuiteArt=(()=>{
         const find=selector=>dialog.querySelector(selector);
         const form=find('form'),preview=find('img'),status=find('[role=status]');
         const generate=find('[type=submit]'),use=find('[data-apply]'),close=find('[data-close]');
-        const prompt=form.elements.prompt,name=form.elements.artName;
+        const prompt=form.elements.prompt,name=form.elements.artName,provider=form.elements.provider;
+        let availability;
         find('h2').textContent=preset.heading;
         prompt.placeholder=preset.placeholder;
         use.textContent=preset.action;
         let result, objectUrl, busy=false;
+        function updateAvailability() {
+            const enabled=Boolean(availability?.[provider.value]);
+            generate.disabled=busy||!enabled;
+            return enabled;
+        }
         function setBusy(value) {
             busy=value;
-            generate.disabled=value;
+            provider.disabled=value;
+            updateAvailability();
             use.disabled=value;
             close.disabled=value;
         }
@@ -65,16 +78,16 @@ const nsSuiteArt=(()=>{
             status.textContent='Generating your image…';
             const description=prompt.value.trim();
             try {
-                const data=await invoke({kind,prompt:description});
-                if (typeof data?.image!=='string'||!data.image.startsWith('/9j/')) throw new Error('No usable image was returned.');
-                const blob=new Blob([Uint8Array.from(atob(data.image),char=>char.charCodeAt(0))],{type:'image/jpeg'});
+                const data=await invoke({kind,prompt:description,provider:provider.value});
+                if (typeof data?.image!=='string'||!['image/jpeg','image/png'].includes(data.mime)) throw new Error('No usable image was returned.');
+                const blob=new Blob([Uint8Array.from(atob(data.image),char=>char.charCodeAt(0))],{type:data.mime});
                 const url=URL.createObjectURL(blob);
                 const image=new Image();
                 image.src=url;
                 try {await image.decode();} catch(error) {URL.revokeObjectURL(url);throw error;}
                 if (objectUrl) URL.revokeObjectURL(objectUrl);
                 objectUrl=url;
-                result={blob,width:image.naturalWidth,height:image.naturalHeight,dataUrl:'data:image/jpeg;base64,'+data.image};
+                result={blob,width:image.naturalWidth,height:image.naturalHeight,dataUrl:'data:'+blob.type+';base64,'+data.image};
                 preview.src=url;
                 name.value=description.slice(0,64);
                 find('[data-ai-result]').hidden=false;
@@ -98,10 +111,18 @@ const nsSuiteArt=(()=>{
         };
         document.body.append(dialog);
         dialog.showModal();
+        function describeProvider() {
+            const enabled=updateAvailability();
+            status.textContent=enabled
+                ?provider.value==='free'?'Free generation uses the shop’s daily allowance.':'Paid generation uses the shop’s OpenAI API balance.'
+                :'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.';
+        }
+        provider.onchange=describeProvider;
         invoke({kind,action:'status'}).then(data=>{
             if (!dialog.open) return;
-            generate.disabled=!data?.enabled;
-            status.textContent=data?.enabled?'Describe the artwork you want to create.':'AI image generation needs a provider key configured by your administrator.';
+            availability=data;
+            find('[data-ai-provider]').hidden=!data?.paid;
+            describeProvider();
         }).catch(error=>{if (dialog.open) status.textContent=error.message;});
     }
 

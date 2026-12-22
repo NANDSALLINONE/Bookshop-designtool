@@ -841,7 +841,7 @@
     };
     find('ai').onclick=()=>nsSuiteArt.open('education',art=>{
         const transfer=new DataTransfer();
-        transfer.items.add(new File([art.blob],'ai-illustration.jpg',{type:'image/jpeg'}));
+        transfer.items.add(new File([art.blob],art.blob.type==='image/png'?'ai-illustration.png':'ai-illustration.jpg',{type:art.blob.type}));
         openPictureForm(false);
         find('file').files=transfer.files;
         find('import-category').value='AI Illustrations';
