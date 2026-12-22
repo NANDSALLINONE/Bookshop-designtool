@@ -17,21 +17,35 @@ const nsEducationOnline = (() => {
         return data;
     }
 
-    async function search(query,signal) {
-        const rest=await request('https://commons.wikimedia.org/w/rest.php/v1/search/page',{q:query,limit:'18'},signal);
-        const ids=(rest.pages||[]).filter(page=>/^File:.+\.jpe?g$/i.test(page.title)).map(page=>page.id);
-        if (!ids.length) return [];
-        const data=await request('https://commons.wikimedia.org/w/api.php',{
-            action:'query',format:'json',formatversion:'2',origin:'*',pageids:ids.join('|'),
+    const commons='https://commons.wikimedia.org/w/api.php';
+
+    async function search(query,continuation,signal) {
+        const data=await request(commons,{
+            action:'query',format:'json',formatversion:'2',origin:'*',list:'search',
+            srsearch:query+' filetype:bitmap',srnamespace:'6',srprop:'',srlimit:'40',...continuation
+        },signal);
+        return {pages:data.query?.search||[],next:data.continue};
+    }
+
+    async function restSearch(query,signal) {
+        const result=await request('https://commons.wikimedia.org/w/rest.php/v1/search/page',{q:query,limit:'60'},signal);
+        return (result.pages||[]).map(page=>({...page,pageid:page.id}));
+    }
+
+    async function licensedPhotos(pages,seen,signal) {
+        const ids=pages.filter(page=>/^File:.+\.jpe?g$/i.test(page.title)&&!seen.has(page.pageid)).map(page=>page.pageid);
+        const groups=[];
+        for (let index=0;index<ids.length;index+=40) groups.push(ids.slice(index,index+40));
+        const batches=await Promise.all(groups.map(pageIds=>request(commons,{
+            action:'query',format:'json',formatversion:'2',origin:'*',pageids:pageIds.join('|'),
             prop:'imageinfo',iiprop:'mime|url|extmetadata',iilimit:'1',iiurlwidth:'330',
             iiextmetadatafilter:'Artist|LicenseShortName|Restrictions'
-        },signal);
-        const pages=new Map((data.query?.pages||[]).map(page=>[page.pageid,page]));
+        },signal)));
+        const byId=new Map(batches.flatMap(data=>(data.query?.pages||[]).map(page=>[page.pageid,page])));
         return ids.flatMap(id=>{
-            const page=pages.get(id), info=page?.imageinfo?.[0], meta=info?.extmetadata;
-            const author=plain(meta?.Artist?.value), license=plain(meta?.LicenseShortName?.value);
-            const source=plain(meta?.Restrictions?.value);
-            if (!author || !licence.test(license) || source || info?.mime!=='image/jpeg' ||
+            const page=byId.get(id),info=page?.imageinfo?.[0],meta=info?.extmetadata;
+            const author=plain(meta?.Artist?.value),license=plain(meta?.LicenseShortName?.value);
+            if (!author || !licence.test(license) || plain(meta?.Restrictions?.value) || info?.mime!=='image/jpeg' ||
                 !/^https:\/\/(?:upload|thumb)\.wikimedia\.org\/wikipedia\/commons\//.test(info?.thumburl||'')) return [];
             return [{id,title:page.title.replace(/^File:/,'').replace(/\.jpe?g$/i,''),author,license,url:info.thumburl}];
         });
@@ -107,13 +121,14 @@ const nsEducationOnline = (() => {
         dialog.className='studio-dialog edu-dialog edu-online';
         dialog.setAttribute('aria-labelledby','edu-online-heading');
         dialog.innerHTML=`
-            <h2 id="edu-online-heading">Find and share an online picture</h2>
+            <h2 id="edu-online-heading">Find and share online pictures</h2>
             <form id="edu-online-search">
                 <label>Search Wikimedia Commons <input name="query" type="search" maxlength="100" required placeholder="e.g. Sri Lankan elephant"></label>
                 <button type="submit">Search online</button>
             </form>
             <p id="edu-online-search-status" role="status"></p>
             <div id="edu-online-results" role="group" aria-label="Online pictures"></div>
+            <button type="button" id="edu-online-more" hidden>Load more pictures</button>
             <form id="edu-online-details" hidden>
                 <p id="edu-online-credit"></p>
                 <div class="edu-online-title-entry">
@@ -131,8 +146,17 @@ const nsEducationOnline = (() => {
                 <datalist id="edu-online-categories"></datalist>
                 <p class="edu-online-help">Title suggestions use the picture catalogue and MyMemory translation. Review them before sharing.</p>
                 <p id="edu-online-status" role="status"></p>
-                <button type="submit" class="p">Share with all active users</button>
+                <div class="edu-toolbar-actions">
+                    <button type="button" id="edu-online-queue">Add to batch</button>
+                    <button type="submit" class="p">Share with all active users</button>
+                </div>
             </form>
+            <section id="edu-online-batch" hidden aria-label="Pictures to share">
+                <h3>Pictures to share</h3>
+                <ul id="edu-online-queued"></ul>
+                <p id="edu-online-batch-status" role="status"></p>
+                <button type="button" class="p" id="edu-online-publish-batch">Share batch with all active users</button>
+            </section>
             <button type="button" id="edu-online-close">Close</button>`;
         const get=selector=>dialog.querySelector(selector);
         const searchForm=get('#edu-online-search'),detail=get('#edu-online-details'),result=get('#edu-online-results');
@@ -142,7 +166,10 @@ const nsEducationOnline = (() => {
         const categoryList=get('#edu-online-categories');
         categoryList.append(...categories.map(value=>new Option(value)));
         fields.grade.value=String(grade||0);
-        const generated=new Map();
+        const generated=new Map(), seen=new Set(), queue=new Map();
+        const more=get('#edu-online-more'),batch=get('#edu-online-batch'),batchStatus=get('#edu-online-batch-status');
+        let lookup;
+        const queryLanguage=value=>/[\u0d80-\u0dff]/.test(value)?'si':/[\u0b80-\u0bff]/.test(value)?'ta':'en';
         let chosen, searchController, suggestController, timer, publishing=false;
         const setStatus=message=>{status.textContent=message;};
 
@@ -169,22 +196,41 @@ const nsEducationOnline = (() => {
             }
         }
 
-        searchForm.onsubmit=async event=>{
-            event.preventDefault();
-            const query=searchForm.elements.query.value.trim();
-            if (!query) return;
-            searchController?.abort();
+        async function loadResults(state) {
             const controller=searchController=new AbortController();
+            more.disabled=true;
             searchStatus.textContent='Searching for photos with reuse licences…';
-            result.replaceChildren();
-            chosen=undefined;
-            detail.hidden=true;
-            suggestController?.abort();
-            clearTimeout(timer);
             try {
-                const photos=await search(query,controller.signal);
-                if (controller.signal.aborted) return;
+                let pages=[];
+                if (!state.started) {
+                    state.started=true;
+                    const language=queryLanguage(state.query);
+                    const english=language==='en'?'':await translation(state.query,language,'en',controller.signal).catch(()=>'');
+                    const simpler=state.query.replace(/\b(?:sri lankan?|photographs?|pictures?|photos?)\b/gi,'').replace(/\s+/g,' ').trim();
+                    state.extra=[english,simpler,state.query+' Sri Lanka',state.query+' photograph']
+                        .map(value=>value.trim()).filter(value=>value&&normalize(value)!==normalize(state.query));
+                    pages=await restSearch(state.query,controller.signal);
+                } else if (state.action) {
+                    try {
+                        const response=await search(state.query,state.continuation,controller.signal);
+                        pages=response.pages;
+                        state.continuation=response.next;
+                        state.action=Boolean(response.next);
+                    } catch {
+                        if (controller.signal.aborted) return;
+                        state.action=false;
+                    }
+                }
+                if (!pages.length && state.extra.length) {
+                    const variant=state.extra[0];
+                    pages=await restSearch(variant,controller.signal);
+                    state.extra.shift();
+                }
+                const photos=await licensedPhotos(pages,seen,controller.signal);
+                if (controller.signal.aborted || lookup!==state) return;
                 for (const item of photos) {
+                    if (seen.has(item.id)) continue;
+                    seen.add(item.id);
                     const button=document.createElement('button');
                     button.type='button';
                     button.setAttribute('aria-pressed','false');
@@ -198,11 +244,36 @@ const nsEducationOnline = (() => {
                     button.onclick=()=>choose(item,button);
                     result.append(button);
                 }
-                searchStatus.textContent=photos.length?`${photos.length} reusable JPEG photos`:'No reusable JPEG photos found. Try a shorter or English search term.';
+                more.hidden=!state.action&&!state.extra.length;
+                searchStatus.textContent=seen.size
+                    ?`${seen.size} reusable JPEG photos loaded`+(photos.length?'':' · No new matches on this page')
+                    :more.hidden?'No reusable JPEG photos found. Try a shorter or English search term.':'No matches on this page. Load more pictures to continue.';
             } catch {
-                if (!controller.signal.aborted) searchStatus.textContent='Online search is unavailable. Try again shortly.';
+                if (!controller.signal.aborted) {
+                    searchStatus.textContent='Online search is unavailable. Try again shortly.';
+                    more.hidden=!seen.size;
+                }
+            } finally {
+                if (lookup===state) more.disabled=false;
             }
+        }
+
+        searchForm.onsubmit=event=>{
+            event.preventDefault();
+            const query=searchForm.elements.query.value.trim();
+            if (!query) return;
+            searchController?.abort();
+            result.replaceChildren();
+            seen.clear();
+            chosen=undefined;
+            detail.hidden=true;
+            more.hidden=true;
+            suggestController?.abort();
+            clearTimeout(timer);
+            lookup={query,started:false,action:true,extra:[]};
+            loadResults(lookup);
         };
+        more.onclick=()=>loadResults(lookup);
 
         async function suggest() {
             clearTimeout(timer);
@@ -269,34 +340,88 @@ const nsEducationOnline = (() => {
             dialog.remove();
         },{once:true});
 
-        detail.onsubmit=async event=>{
-            event.preventDefault();
-            if (publishing||!chosen) return;
+        function currentPicture() {
+            if (!chosen || !detail.reportValidity()) return null;
             const titles=languages.map(lang=>fields[lang].value.trim());
             const category=fields.category.value.trim();
-            if (!category||titles.some(title=>!title)) return setStatus('Enter all three titles and a category.');
+            if (!category||titles.some(title=>!title)) {
+                setStatus('Enter all three titles and a category.');
+                return null;
+            }
+            return {pageId:chosen.id,titles,category,grade:Number(fields.grade.value)};
+        }
+
+        function renderQueue() {
+            const list=get('#edu-online-queued');
+            list.replaceChildren(...Array.from(queue.values(),picture=>{
+                const row=document.createElement('li');
+                const remove=document.createElement('button');
+                remove.type='button';
+                remove.textContent='Remove';
+                remove.setAttribute('aria-label','Remove '+picture.titles[1]+' from batch');
+                remove.onclick=()=>{queue.delete(picture.pageId);renderQueue();};
+                row.append(document.createTextNode(picture.titles[1]),remove);
+                return row;
+            }));
+            batch.hidden=!queue.size&&!batchStatus.textContent;
+            get('#edu-online-publish-batch').disabled=!queue.size||publishing;
+        }
+
+        async function send(picture) {
+            const {data,error}=await sb.functions.invoke('educational-commons-publish',{body:picture});
+            if (error) {
+                const info=error.context?.json?await error.context.json().catch(()=>null):null;
+                throw new Error(info?.error||'Could not share the photo. Try again shortly.');
+            }
+            if (!data?.id) throw new Error('The shared photo could not be confirmed.');
+            return data;
+        }
+
+        async function share(pictures,statusLine,bulk=false) {
+            if (publishing || !pictures.length) return;
             publishing=true;
+            searchController?.abort();
             suggestController?.abort();
-            for (const control of dialog.querySelectorAll('button,input,select')) control.disabled=true;
-            setStatus('Adding the licensed photo to the shared library…');
+            const controls=[...dialog.querySelectorAll('button,input,select')];
+            controls.forEach(control=>{control.disabled=true;});
+            const accepted=[],failed=[];
             try {
-                const {data,error}=await sb.functions.invoke('educational-commons-publish',{
-                    body:{pageId:chosen.id,titles,category,grade:Number(fields.grade.value)}
-                });
-                if (error) {
-                    const info=error.context?.json?await error.context.json().catch(()=>null):null;
-                    throw new Error(info?.error||'Could not share the photo. Try again shortly.');
+                for (const [index,picture] of pictures.entries()) {
+                    statusLine.textContent=`Checking picture ${index+1} of ${pictures.length}…`;
+                    try {
+                        accepted.push(await send(picture));
+                        queue.delete(picture.pageId);
+                    } catch(error) {failed.push(picture.titles[1]+' · '+error.message);}
                 }
-                if (!data?.id) throw new Error('The shared photo could not be confirmed.');
-                await published(data);
-                dialog.close();
-            } catch(error) {
-                setStatus(error?.message||'Could not share the photo. Try again shortly.');
+                if (accepted.length) await published({
+                    existing:accepted.every(result=>result.existing), ids:accepted.map(result=>result.id),
+                    count:accepted.filter(result=>!result.existing).length
+                });
+                if (failed.length) {
+                    statusLine.textContent=(bulk?`${accepted.length} processed. `:'')+failed.join(' | ');
+                } else if (bulk || !queue.size) dialog.close();
+                else setStatus('Picture shared. The remaining batch is ready to review.');
             } finally {
                 publishing=false;
-                for (const control of dialog.querySelectorAll('button,input,select')) control.disabled=false;
+                controls.forEach(control=>{control.disabled=false;});
+                renderQueue();
             }
+        }
+
+        get('#edu-online-queue').onclick=()=>{
+            const picture=currentPicture();
+            if (!picture) return;
+            queue.set(picture.pageId,picture);
+            batchStatus.textContent='';
+            renderQueue();
+            setStatus(picture.titles[1]+' added to the batch.');
         };
+        detail.onsubmit=event=>{
+            event.preventDefault();
+            const picture=currentPicture();
+            if (picture) share([picture],status);
+        };
+        get('#edu-online-publish-batch').onclick=()=>share([...queue.values()],batchStatus,true);
         document.getElementById('v-education').append(dialog);
         dialog.showModal();
     }

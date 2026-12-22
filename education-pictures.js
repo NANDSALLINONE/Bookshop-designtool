@@ -23,6 +23,8 @@
     const supportedImages = ['image/jpeg','image/png','image/webp'];
     const maxCustomBytes = 8 * 1024 * 1024;
     const selected = new Set();
+    const sizes = new Map();
+    let editingPicture;
     let custom = [], shared = [], pageIndex = 0, printStage, database, owner;
     let publishMode = false, sharedRequest = 0, sharedAttempt;
     const sharedUrls = new Map();
@@ -44,6 +46,7 @@
             </div>
             <div class="edu-toolbar-actions">
                 <button type="button" id="edu-import">＋ Add personal picture</button>
+                <button type="button" id="edu-import-bulk">Add personal pictures in bulk</button>
                 <button type="button" id="edu-online">Find online pictures</button>
                 <button type="button" id="edu-share" hidden>＋ Publish shared picture</button>
                 <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
@@ -104,6 +107,18 @@
                     <label class="edu-check"><input type="checkbox" id="edu-borders" checked> Show cutting borders</label>
                     <label class="edu-check"><input type="checkbox" id="edu-fill"> Repeat selection to fill last page</label>
                     <p class="edu-help">Size includes titles. Print at 100% scale on A4 for accurate dimensions.</p>
+                    <fieldset id="edu-picture-size-panel" hidden>
+                        <legend>Individual picture size</legend>
+                        <p id="edu-picture-size-name"></p>
+                        <div class="edu-dimensions">
+                            <label>Width (mm)<input type="number" id="edu-picture-width" min="30" step="0.1"></label>
+                            <label>Height (mm)<input type="number" id="edu-picture-height" min="25" step="0.1"></label>
+                        </div>
+                        <button type="button" id="edu-picture-size-apply">Apply size</button>
+                        <button type="button" id="edu-picture-size-reset">Use default</button>
+                        <p class="edu-help">Drag the corner handle on the A4 preview or enter dimensions here.</p>
+                        <p id="edu-picture-size-status" role="status"></p>
+                    </fieldset>
                     <p class="edu-warning" id="edu-warning" role="status"></p>
                     <p class="edu-help" id="edu-credit-note" hidden>Printing adds a photo credits page after the picture sheets.</p>
                 </div>
@@ -137,6 +152,25 @@
                     <button type="submit" id="edu-save" class="p">Save picture</button>
                 </div>
             </form>
+        </dialog>
+        <dialog id="edu-bulk-dialog" class="studio-dialog edu-dialog edu-bulk" aria-labelledby="edu-bulk-heading">
+            <form id="edu-bulk-form">
+                <h2 id="edu-bulk-heading">Add personal pictures in bulk</h2>
+                <label>PNG, JPG or WebP files (up to 8 MB each)
+                    <input id="edu-bulk-files" type="file" accept="image/png,image/jpeg,image/webp" multiple required>
+                </label>
+                <div class="edu-filters">
+                    <label>Category <input list="edu-categories" id="edu-bulk-category" maxlength="55" required></label>
+                    <label>Grade <select id="edu-bulk-grade"></select></label>
+                </div>
+                <p class="edu-help">Optional Sinhala and Tamil titles can be entered for each picture.</p>
+                <div id="edu-bulk-rows"></div>
+                <p id="edu-bulk-status" role="status"></p>
+                <div class="edu-toolbar-actions">
+                    <button type="button" id="edu-bulk-close">Cancel</button>
+                    <button type="submit" id="edu-bulk-save" class="p">Add pictures</button>
+                </div>
+            </form>
         </dialog>`;
 
     const node = (tag, name, content) => {
@@ -157,6 +191,7 @@
     };
     asOptions(find('grade'),grades,'All grades');
     asOptions(find('import-grade'),grades,'All grades');
+    asOptions(find('bulk-grade'),grades,'All grades');
 
     function updateCategories() {
         const items = combined();
@@ -219,7 +254,7 @@
 
     function addCaption(parent, item, activeLanguages) {
         for (const [index, lang] of languages.entries()) {
-            if (!activeLanguages.includes(lang)) continue;
+            if (!activeLanguages.includes(lang) || !item.titles[index]) continue;
             const line = node('span','',item.titles[index]);
             line.lang = lang;
             parent.append(line);
@@ -322,11 +357,81 @@
         const valid = width>=30 && height>=minHeight && width<=pageWidth-2*margin && height<=pageHeight-2*margin;
         const columns = valid ? Math.floor((pageWidth-2*margin+gap)/(width+gap)) : 0;
         const rows = valid ? Math.floor((pageHeight-2*margin+gap)/(height+gap)) : 0;
-        return {width,height,pageWidth,pageHeight,landscape,captions,margin,gap,columns,rows,valid,
+        return {width,height,pageWidth,pageHeight,landscape,captions,margin,gap,minHeight,columns,rows,valid,
             capacity:columns*rows,borders:find('borders').checked};
     }
 
-    function makeSheet(layout, items, index) {
+    function sizeFor(item,layout) {
+        const size=sizes.get(item.id);
+        return size ? {
+            width:Math.min(size.width,layout.pageWidth-2*layout.margin),
+            height:Math.max(layout.minHeight,Math.min(size.height,layout.pageHeight-2*layout.margin))
+        } : layout;
+    }
+
+    function updateSizePanel(layout) {
+        const item=selectedPictures().find(item=>item.id===editingPicture);
+        find('picture-size-panel').hidden=!item;
+        if (!item) return;
+        const {width,height}=sizeFor(item,layout);
+        find('picture-size-name').textContent=item.titles[1];
+        find('picture-width').max=layout.pageWidth-2*layout.margin;
+        find('picture-height').min=layout.minHeight;
+        find('picture-height').max=layout.pageHeight-2*layout.margin;
+        find('picture-width').value=width;
+        find('picture-height').value=height;
+        find('picture-size-reset').disabled=!sizes.has(item.id);
+        find('picture-size-status').textContent='';
+    }
+
+    function resizeHandle(figure,item,layout,sheet) {
+        const handle=node('button','edu-resize-handle','↘');
+        handle.type='button';
+        handle.setAttribute('aria-label','Resize '+item.titles[1]);
+        const select=()=>{
+            editingPicture=item.id;
+            updateSizePanel(layout);
+            for (const card of find('stage').querySelectorAll('.edu-figure')) {
+                card.classList.toggle('edu-sizing',card===figure);
+            }
+        };
+        handle.onclick=()=>{select();find('picture-width').focus();};
+        handle.onpointerdown=event=>{
+            if (!event.isPrimary || event.button!==0) return;
+            event.preventDefault();
+            select();
+            handle.setPointerCapture(event.pointerId);
+            const start=sizeFor(item,layout);
+            const pixelsPerMm=sheet.getBoundingClientRect().width/layout.pageWidth;
+            const outline=node('span','edu-resize-outline');
+            figure.append(outline);
+            let width=start.width,height=start.height,moved=false;
+            handle.onpointermove=move=>{
+                const dx=(move.clientX-event.clientX)/pixelsPerMm,dy=(move.clientY-event.clientY)/pixelsPerMm;
+                if (!moved && Math.hypot(dx,dy)<1) return;
+                moved=true;
+                const clamp=(value,min,max)=>Math.round(Math.min(max,Math.max(min,value))*10)/10;
+                width=clamp(start.width+dx,30,layout.pageWidth-2*layout.margin);
+                height=clamp(start.height+dy,layout.minHeight,layout.pageHeight-2*layout.margin);
+                outline.style.width=width+'mm';
+                outline.style.height=height+'mm';
+                find('picture-width').value=width;
+                find('picture-height').value=height;
+            };
+            handle.onlostpointercapture=()=>{
+                handle.onpointermove=null;
+                outline.remove();
+                updateSizePanel(layout);
+            };
+            handle.onpointerup=()=>{
+                if (moved) applyPictureSize(width,height);
+                else find('picture-width').focus();
+            };
+        };
+        figure.append(handle);
+    }
+
+    function makeSheet(layout, items, index, editable=false) {
         const sheet = node('div','edu-sheet');
         sheet.setAttribute('aria-label',`A4 page ${index+1}`);
         sheet.style.setProperty('--edu-page-w',layout.pageWidth+'mm');
@@ -337,23 +442,34 @@
             return sheet;
         }
         const grid = node('div','edu-sheet-grid');
-        grid.style.gridTemplateColumns = `repeat(${layout.columns}, ${layout.width}mm)`;
-        grid.style.gridAutoRows = layout.height+'mm';
         grid.style.gap = layout.gap+'mm';
-        for (const item of items) {
-            const figure = node('figure',layout.borders?'edu-figure edu-cut':'edu-figure');
-            const artwork = node('div','edu-figure-art');
-            artwork.append(imageFor(item));
-            figure.append(artwork);
-            if (layout.captions.length) {
-                const caption = node('figcaption');
-                const fontSize = Math.min(13, Math.max(7.5, layout.width*.28));
-                caption.style.fontSize = fontSize+'pt';
-                figure.style.setProperty('--edu-caption-max',Math.min(layout.height*.48, layout.captions.length*5.6+1)+'mm');
-                addCaption(caption,item,layout.captions);
-                figure.append(caption);
+        for (const row of items) {
+            const line=node('div','edu-sheet-row');
+            line.style.gap=layout.gap+'mm';
+            for (const item of row) {
+                const {width,height}=sizeFor(item,layout);
+                const figure = node('figure',layout.borders?'edu-figure edu-cut':'edu-figure');
+                figure.style.width=width+'mm';
+                figure.style.height=height+'mm';
+                const artwork = node('div','edu-figure-art');
+                artwork.append(imageFor(item));
+                figure.append(artwork);
+                if (layout.captions.length) {
+                    const caption = node('figcaption');
+                    const fontSize = Math.min(13, Math.max(7.5, width*.28));
+                    caption.style.fontSize = fontSize+'pt';
+                    figure.style.setProperty('--edu-caption-max',Math.min(height*.48, layout.captions.length*5.6+1)+'mm');
+                    addCaption(caption,item,layout.captions);
+                    figure.append(caption);
+                }
+                if (editable) {
+                    figure.classList.toggle('edu-sizing',editingPicture===item.id);
+                    figure.dataset.sizingId=item.id;
+                    resizeHandle(figure,item,layout,sheet);
+                }
+                line.append(figure);
             }
-            grid.append(figure);
+            grid.append(line);
         }
         sheet.append(grid);
         return sheet;
@@ -371,14 +487,50 @@
     }
 
     function pagesFor(layout, items) {
-        if (!layout.capacity || !items.length) return [];
-        const pages = [];
-        for (let i=0; i<items.length; i+=layout.capacity) pages.push(items.slice(i,i+layout.capacity));
-        const last = pages.at(-1);
-        if (find('fill').checked) {
-            for (let i=0; last.length<layout.capacity; i++) last.push(items[i%items.length]);
+        if (!layout.valid || !items.length) return [];
+        const maxWidth=layout.pageWidth-2*layout.margin, maxHeight=layout.pageHeight-2*layout.margin;
+        const pages=[];
+        let page=[], row=[], usedHeight=0, rowWidth=0, rowHeight=0;
+        function add(item,repeat=false) {
+            const {width,height}=sizeFor(item,layout);
+            const newRow=row.length>0 && rowWidth+layout.gap+width>maxWidth+.001;
+            const top=newRow ? usedHeight+rowHeight+layout.gap : usedHeight;
+            const nextHeight=newRow ? height : Math.max(rowHeight,height);
+            if (top+nextHeight>maxHeight+.001) {
+                if (repeat) return false;
+                pages.push(page);
+                page=[]; row=[]; usedHeight=0; rowWidth=0; rowHeight=0;
+            } else if (newRow) {
+                usedHeight=top;
+                row=[]; rowWidth=0; rowHeight=0;
+            }
+            if (!row.length) page.push(row);
+            rowWidth+=row.length ? layout.gap+width : width;
+            rowHeight=Math.max(rowHeight,height);
+            row.push(item);
+            return true;
         }
+        items.forEach(item=>add(item));
+        if (find('fill').checked) {
+            let repeated=0;
+            while (add(items[repeated%items.length],true)) repeated++;
+        }
+        pages.push(page);
         return pages;
+    }
+
+    function applyPictureSize(width,height) {
+        const layout=getLayout();
+        if (!editingPicture || !selected.has(editingPicture)) return;
+        if (!(width>=30 && height>=layout.minHeight && width<=layout.pageWidth-2*layout.margin && height<=layout.pageHeight-2*layout.margin)) {
+            find('picture-size-status').textContent=`Enter dimensions within the A4 margins (minimum 30 × ${layout.minHeight} mm).`;
+            return;
+        }
+        sizes.set(editingPicture,{width,height});
+        const pages=pagesFor(layout,selectedPictures());
+        const contains=rows=>rows?.some(row=>row.some(item=>item.id===editingPicture));
+        if (!contains(pages[pageIndex])) pageIndex=Math.max(0,pages.findIndex(contains));
+        renderWorksheet();
     }
 
     function selectedPictures() {
@@ -393,9 +545,11 @@
         const pages = pagesFor(layout,items);
         pageIndex = Math.min(pageIndex,Math.max(0,pages.length-1));
         const stage = find('stage');
-        stage.replaceChildren(makeSheet(layout,pages[pageIndex]||[],pageIndex));
+        stage.replaceChildren(makeSheet(layout,pages[pageIndex]||[],pageIndex,true));
+        updateSizePanel(layout);
         find('page-count').textContent = pages.length ? `${pageIndex+1} / ${pages.length}` : '—';
         find('warning').textContent = !layout.valid ? 'Enter a size that fits the A4 sheet and leaves room for the titles.'
+            : items.some(item=>sizes.has(item.id)) ? 'Individual sizes are arranged within the A4 margins.'
             : `${layout.columns} × ${layout.rows} · Up to ${layout.capacity} pictures per page`;
         find('warning').classList.toggle('edu-invalid',!layout.valid);
         find('credit-note').hidden = !items.some(item=>item.credit);
@@ -406,7 +560,16 @@
         find('selected-title').textContent = `Selected pictures (${items.length})`;
         find('selected').replaceChildren(...items.map(item=>{
             const row = node('li');
-            const title = node('span','',item.titles[1]);
+            const title = node('button','edu-edit-size',item.titles[1]);
+            title.type='button';
+            title.setAttribute('aria-label','Edit size of '+item.titles[1]);
+            title.onclick=()=>{
+                editingPicture=item.id;
+                const page=pages.findIndex(rows=>rows.some(row=>row.some(picture=>picture.id===item.id)));
+                if (page>=0) pageIndex=page;
+                renderWorksheet();
+                find('picture-width').focus();
+            };
             const remove = node('button','','×');
             remove.type = 'button';
             remove.setAttribute('aria-label','Remove '+item.titles[1]+' from sheet');
@@ -476,6 +639,8 @@
         for (const item of custom) URL.revokeObjectURL(item.url);
         custom = [];
         selected.clear();
+        sizes.clear();
+        editingPicture=undefined;
         renderGallery();
         renderWorksheet();
         try {
@@ -570,15 +735,109 @@
         const items=combined().filter(item=>!item.file);
         nsEducationOnline.open({
             items, categories:[...new Set([...categories,...items.map(item=>item.category)])],
-            grade, published:async ({existing})=>{
+            grade, published:async ({existing,ids,count})=>{
                 find('type').value='shared';
                 for (const filter of ['grade','category','subject','query']) find(filter).value='';
+                ids.forEach(id=>selected.add(id));
                 await refreshShared();
-                nsNotify(existing?'That photo is already in the shared library.':'Photo shared with all active users.');
+                nsNotify(existing?'Already in the shared library.':`${count} picture${count===1?'':'s'} shared with all active users.`);
             }
         });
     }
 
+    const bulkForm=find('bulk-form'),bulkFiles=find('bulk-files'),bulkDialog=find('bulk-dialog');
+    const bulkStatus=find('bulk-status'),bulkSave=find('bulk-save');
+    find('import-bulk').onclick=()=>{
+        bulkForm.reset();
+        find('bulk-rows').replaceChildren();
+        bulkStatus.textContent='';
+        find('bulk-category').value=find('category').value;
+        find('bulk-grade').value=find('grade').value;
+        bulkDialog.showModal();
+    };
+    bulkFiles.onchange=()=>{
+        const files=[...bulkFiles.files];
+        find('bulk-rows').replaceChildren(...files.map(file=>{
+            const row=node('fieldset','edu-bulk-row');
+            row.append(node('legend','',file.name));
+            for (const [i,language] of ['Sinhala','English','Tamil'].entries()) {
+                const label=node('label','',language);
+                const input=node('input');
+                input.lang=languages[i];
+                input.maxLength=64;
+                if (input.lang==='en') {
+                    input.required=true;
+                    input.value=file.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim().slice(0,64);
+                }
+                label.append(input);
+                row.append(label);
+            }
+            return row;
+        }));
+        bulkStatus.textContent=files.length?`${files.length} files selected`:'';
+    };
+    find('bulk-close').onclick=()=>bulkDialog.close();
+    bulkDialog.addEventListener('cancel',event=>{if (bulkSave.disabled) event.preventDefault();});
+    bulkForm.onsubmit=async event=>{
+        event.preventDefault();
+        if (bulkSave.disabled || !owner) return;
+        const files=[...bulkFiles.files];
+        const category=find('bulk-category').value.trim(),grade=Number(find('bulk-grade').value);
+        if (!category || !files.length) {bulkStatus.textContent='Choose files and enter a category.';return;}
+        const account=owner,records=[],failed=[];
+        const rows=[...find('bulk-rows').children];
+        const group=[...find('category').options].find(option=>textKey(option.value)===textKey(category))?.value||category;
+        const controls=[...bulkForm.querySelectorAll('button,input,select')];
+        controls.forEach(control=>{control.disabled=true;});
+        bulkStatus.textContent='Checking and saving pictures…';
+        try {
+            for (const [index,file] of files.entries()) {
+                const captions=[...rows[index].querySelectorAll('input')].map(input=>input.value.trim());
+                if (!captions[1] || !supportedImages.includes(file.type) || file.size>maxCustomBytes) {failed.push(file.name);continue;}
+                const url=URL.createObjectURL(file);
+                try {
+                    const image=new Image();
+                    image.src=url;
+                    await image.decode();
+                    records.push({id:crypto.randomUUID(),titles:captions,category:group,grades:grade?[grade]:grades,subjects:[],owner:account,file,url});
+                } catch {URL.revokeObjectURL(url);failed.push(file.name);}
+            }
+            if (records.length) {
+                await transaction('readwrite',store=>{
+                    let request;
+                    for (const {url,...record} of records) request=store.add(record);
+                    return request;
+                });
+                if (owner===account) {
+                    custom.push(...records);
+                    records.forEach(record=>selected.add(record.id));
+                    updateCategories();
+                    for (const filter of ['category','grade','subject','query']) find(filter).value='';
+                    find('type').value='import';
+                    pageIndex=0;
+                    renderGallery();
+                    renderWorksheet();
+                } else records.forEach(record=>URL.revokeObjectURL(record.url));
+            }
+            const message=`${records.length} pictures added`+(failed.length?' · Could not open '+failed.join(', '):'');
+            if (failed.length) {
+                bulkForm.reset();
+                find('bulk-rows').replaceChildren();
+                bulkStatus.textContent=message;
+            } else {
+                nsNotify(message);
+                bulkDialog.close();
+            }
+        } catch {
+            records.forEach(record=>URL.revokeObjectURL(record.url));
+            bulkStatus.textContent='Device storage could not save the batch. Try again.';
+        } finally {controls.forEach(control=>{control.disabled=false;});}
+    };
+    find('picture-size-apply').onclick=()=>applyPictureSize(find('picture-width').valueAsNumber,find('picture-height').valueAsNumber);
+    find('picture-size-reset').onclick=()=>{
+        sizes.delete(editingPicture);
+        renderWorksheet();
+    };
     find('import').onclick = ()=>openPictureForm(false);
     find('online').onclick=()=>openOnlineSearch(Number(find('grade').value));
     find('import-online').onclick=()=>{
@@ -674,7 +933,7 @@
         pageIndex=0;
         renderWorksheet();
     };
-    find('clear').onclick = ()=>{selected.clear();renderWorksheet();};
+    find('clear').onclick = ()=>{selected.clear();sizes.clear();editingPicture=undefined;renderWorksheet();};
     find('prev').onclick = ()=>{pageIndex=Math.max(0,pageIndex-1);renderWorksheet();};
     find('next').onclick = ()=>{pageIndex++;renderWorksheet();};
     find('print').onclick = printWorksheet;
