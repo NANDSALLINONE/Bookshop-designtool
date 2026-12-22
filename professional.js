@@ -6,11 +6,11 @@
     const context = $('suite-context');
     const labels = {
         home: 'Home', name_sticker: 'Name Stickers', cover: 'Cover Pages', shapes: 'Shapes Print',
-        cv: 'CV Editor', dsn: 'Template Library', pos: 'Point of Sale', fnt: 'Fonts', usr: 'Users'
+        cv: 'CV Editor', education: 'Educational Pictures', dsn: 'Template Library', pos: 'Point of Sale', fnt: 'Fonts', usr: 'Users'
     };
     const icons = {
         home: '⌂', design: '✎', pos: '▣', name_sticker: '▱', cover: '▤', shapes: '◇',
-        cv: '▧', dsn: '⊞', fnt: 'Aa', usr: '♙', 'suite-logout': '↪'
+        cv: '▧', education: '▨', dsn: '⊞', fnt: 'Aa', usr: '♙', 'suite-logout': '↪'
     };
     function element(tag, cls, text) {
         const el = document.createElement(tag);
