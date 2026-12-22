@@ -44,6 +44,7 @@
             </div>
             <div class="edu-toolbar-actions">
                 <button type="button" id="edu-import">＋ Add personal picture</button>
+                <button type="button" id="edu-online">Find online pictures</button>
                 <button type="button" id="edu-share" hidden>＋ Publish shared picture</button>
                 <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
             </div>
@@ -117,6 +118,7 @@
             <form id="edu-form">
                 <h2 id="edu-dialog-title">Add to your picture collection</h2>
                 <p id="edu-dialog-description">Imported pictures are saved on this device for this account.</p>
+                <button type="button" id="edu-import-online">Find and share an online picture</button>
                 <label>Image (PNG, JPG or WebP up to 8 MB)
                     <input type="file" id="edu-file" accept="image/png,image/jpeg,image/webp" required>
                 </label>
@@ -191,7 +193,7 @@
 
     function imageFor(item, inGallery=false) {
         if (item.draw) return illustrate(item);
-        if (inGallery && item.credit) {
+        if (inGallery && item.credit && !item.shared) {
             const thumbnail = node('span','edu-photo-thumbnail');
             const index = photoThumbnails.get(item.id);
             const column = index%thumbnailColumns, row = Math.floor(index/thumbnailColumns);
@@ -556,6 +558,7 @@
             ? 'This image will appear in Educational Pictures for all active users. Choose a picture you have permission to share.'
             : 'Imported pictures are saved on this device for this account.';
         find('save').textContent=publish ? 'Publish for everyone' : 'Save picture';
+        find('import-online').hidden=publish;
         find('form').reset();
         find('import-error').textContent = '';
         find('import-grade').value = find('grade').value;
@@ -563,7 +566,26 @@
         find('import-subject').value = find('subject').value;
         find('dialog').showModal();
     }
+    function openOnlineSearch(grade) {
+        const items=combined().filter(item=>!item.file);
+        nsEducationOnline.open({
+            items, categories:[...new Set([...categories,...items.map(item=>item.category)])],
+            grade, published:async ({existing})=>{
+                find('type').value='shared';
+                for (const filter of ['grade','category','subject','query']) find(filter).value='';
+                await refreshShared();
+                nsNotify(existing?'That photo is already in the shared library.':'Photo shared with all active users.');
+            }
+        });
+    }
+
     find('import').onclick = ()=>openPictureForm(false);
+    find('online').onclick=()=>openOnlineSearch(Number(find('grade').value));
+    find('import-online').onclick=()=>{
+        const grade=Number(find('import-grade').value);
+        find('dialog').close();
+        openOnlineSearch(grade);
+    };
     find('share').onclick = ()=>openPictureForm(true);
     find('retry-shared').onclick = refreshShared;
     find('cancel').onclick = ()=>find('dialog').close();

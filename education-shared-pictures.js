@@ -4,17 +4,28 @@ const nsEducationShared = (() => {
     const table = 'educational_shared_pictures';
     const pageSize = 100;
 
+    function commonsCredit(row) {
+        const license=row.source_license;
+        const source='https://commons.wikimedia.org/?curid='+row.commons_page_id;
+        const match=/^CC (BY(?:-SA)?) ([1-4]\.0)$/i.exec(license);
+        const licenseUrl=match
+            ?'https://creativecommons.org/licenses/'+match[1].toLowerCase()+'/'+match[2]+'/'
+            :license.toUpperCase()==='CC0'?'https://creativecommons.org/publicdomain/zero/1.0/':source;
+        return {author:row.source_author,license,licenseUrl,source,originalTitle:row.source_title};
+    }
+
     async function list() {
         const records = [];
         for (let offset = 0; ; offset += pageSize) {
             const {data,error} = await sb.from(table)
-                .select('id,title_si,title_en,title_ta,category,subject,grades')
+                .select('id,title_si,title_en,title_ta,category,subject,grades,commons_page_id,source_author,source_license,source_title')
                 .order('created_at',{ascending:false}).order('id',{ascending:false})
                 .range(offset,offset+pageSize-1);
             if (error) throw error;
             records.push(...data.map(row=>({
                 id:row.id, shared:true, titles:[row.title_si,row.title_en,row.title_ta],
-                category:row.category, subjects:row.subject?[row.subject]:[], grades:row.grades
+                category:row.category, subjects:row.subject?[row.subject]:[], grades:row.grades,
+                credit:row.commons_page_id?commonsCredit(row):undefined
             })));
             if (data.length<pageSize) return records;
         }
