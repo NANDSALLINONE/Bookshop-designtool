@@ -23,7 +23,18 @@
     const supportedImages = ['image/jpeg','image/png','image/webp'];
     const maxCustomBytes = 8 * 1024 * 1024;
     const selected = new Set();
-    let custom = [], pageIndex = 0, printStage, database, owner;
+    let custom = [], shared = [], pageIndex = 0, printStage, database, owner;
+    let publishMode = false, sharedRequest = 0, sharedAttempt;
+    const sharedUrls = new Map();
+    const imageLoads = new WeakMap();
+    const thumbnailIds = new WeakMap();
+    const thumbnailObserver = new IntersectionObserver(entries=>{
+        for (const {target,isIntersecting} of entries) {
+            if (!isIntersecting) continue;
+            thumbnailObserver.unobserve(target);
+            attachSharedPicture(target,thumbnailIds.get(target),true).catch(()=>{});
+        }
+    },{rootMargin:'160px'});
     const find = id => document.getElementById('edu-' + id);
     root.innerHTML = `
         <header class="edu-toolbar">
@@ -32,7 +43,8 @@
                 <p>Photos and illustrations for Sri Lankan Grades 1–11</p>
             </div>
             <div class="edu-toolbar-actions">
-                <button type="button" id="edu-import">＋ Add picture</button>
+                <button type="button" id="edu-import">＋ Add personal picture</button>
+                <button type="button" id="edu-share" hidden>＋ Publish shared picture</button>
                 <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
             </div>
         </header>
@@ -43,7 +55,7 @@
                     <label>Grade <select id="edu-grade"></select></label>
                     <label>Category <select id="edu-category"></select></label>
                     <label>Subject <select id="edu-subject"></select></label>
-                    <label>Picture type <select id="edu-type"><option value="">All types</option><option value="photo">Real photos</option><option value="illustration">Illustrations</option><option value="import">My pictures</option></select></label>
+                    <label>Picture type <select id="edu-type"><option value="">All types</option><option value="photo">Real photos</option><option value="illustration">Illustrations</option><option value="shared">Shared pictures</option><option value="import">My pictures</option></select></label>
                     <label class="edu-wide">Search pictures <input id="edu-query" type="search" placeholder="Search in Sinhala, English or Tamil"></label>
                 </div>
                 <div class="edu-library-bar">
@@ -54,6 +66,8 @@
                 <div class="edu-reference">
                     <a href="https://e-thaksalawa.moe.gov.lk/lcms/?lang=en" target="_blank" rel="noopener">Curriculum reference ↗</a>
                     <a href="education-photos/credits.html?v=2" target="_blank" rel="noopener">Photo credits ↗</a>
+                    <span id="edu-shared-status" role="status"></span>
+                    <button id="edu-retry-shared" type="button" hidden>Retry shared library</button>
                 </div>
             </aside>
             <div class="edu-preview">
@@ -102,7 +116,7 @@
         <dialog id="edu-dialog" class="studio-dialog edu-dialog" aria-labelledby="edu-dialog-title">
             <form id="edu-form">
                 <h2 id="edu-dialog-title">Add to your picture collection</h2>
-                <p>Imported pictures are saved on this device for this account.</p>
+                <p id="edu-dialog-description">Imported pictures are saved on this device for this account.</p>
                 <label>Image (PNG, JPG or WebP up to 8 MB)
                     <input type="file" id="edu-file" accept="image/png,image/jpeg,image/webp" required>
                 </label>
@@ -130,8 +144,9 @@
         return element;
     };
     const textKey = text => text.normalize('NFC').toLocaleLowerCase().trim();
-    const combined = () => [...photos,...pictures,...custom];
-    const typeFor = item => item.credit ? 'photo' : item.file ? 'import' : 'illustration';
+    const combined = () => [...shared,...photos,...pictures,...custom];
+    const isAdmin = () => me?.active===true && me.role==='admin';
+    const typeFor = item => item.shared ? 'shared' : item.credit ? 'photo' : item.file ? 'import' : 'illustration';
     const asOptions = (select, values, all) => {
         const previous = select.value;
         select.replaceChildren(...(all ? [new Option(all,'')] : []),
@@ -151,6 +166,29 @@
         find('categories').replaceChildren(...available.map(value=>new Option(value)));
     }
 
+    function sharedPictureUrl(id,thumbnail) {
+        const key=id+(thumbnail?'/thumb':'/photo');
+        if (!sharedUrls.has(key)) {
+            const pending=nsEducationShared.read(id,thumbnail).then(url=>{
+                if (sharedUrls.get(key)!==pending) {
+                    URL.revokeObjectURL(url);
+                    throw new Error('The picture library changed. Please try again.');
+                }
+                return url;
+            }).catch(error=>{
+                if (sharedUrls.get(key)===pending) sharedUrls.delete(key);
+                throw error;
+            });
+            sharedUrls.set(key,pending);
+        }
+        return sharedUrls.get(key);
+    }
+
+    async function attachSharedPicture(image,id,thumbnail) {
+        image.src=await sharedPictureUrl(id,thumbnail);
+        await image.decode();
+    }
+
     function imageFor(item, inGallery=false) {
         if (item.draw) return illustrate(item);
         if (inGallery && item.credit) {
@@ -163,8 +201,17 @@
             return thumbnail;
         }
         const image = node('img');
-        image.src = item.file ? item.url : 'education-photos/'+item.id+'.jpg';
         image.alt = item.titles[1];
+        if (!item.shared) {
+            image.src = item.file ? item.url : 'education-photos/'+item.id+'.jpg';
+        } else if (inGallery) {
+            thumbnailIds.set(image,item.id);
+            thumbnailObserver.observe(image);
+        } else {
+            const pending=attachSharedPicture(image,item.id,false);
+            pending.catch(()=>{});
+            imageLoads.set(image,pending);
+        }
         return image;
     }
 
@@ -201,6 +248,7 @@
         const gallery = find('gallery');
         find('count').textContent = `${items.length} picture${items.length===1?'':'s'}`;
         find('add-all').disabled = !items.some(item=>!selected.has(item.id));
+        thumbnailObserver.disconnect();
         gallery.replaceChildren();
         if (!items.length) gallery.append(node('p','edu-help','No pictures match these filters.'));
         for (const item of items) {
@@ -214,6 +262,7 @@
             illustration.append(imageFor(item,true));
             const caption = node('div','edu-card-caption');
             addCaption(caption,item,languages);
+            if (item.shared) caption.append(node('small','edu-shared-label','Shared library'));
             button.append(illustration,caption);
             tile.append(button);
             if (item.credit) {
@@ -397,6 +446,30 @@
         }));
     }
 
+    async function refreshShared() {
+        const account=owner, request=++sharedRequest;
+        if (!account) return;
+        find('shared-status').textContent='Loading shared pictures…';
+        find('retry-shared').hidden=true;
+        try {
+            const records=await nsEducationShared.list();
+            if (request!==sharedRequest || owner!==account) return;
+            const nextIds=new Set(records.map(item=>item.id));
+            for (const item of shared) {
+                if (!nextIds.has(item.id)) selected.delete(item.id);
+            }
+            shared=records;
+            find('shared-status').textContent='';
+            updateCategories();
+            renderGallery();
+            renderWorksheet();
+        } catch {
+            if (request!==sharedRequest || owner!==account) return;
+            find('shared-status').textContent='Shared pictures could not be loaded.';
+            find('retry-shared').hidden=false;
+        }
+    }
+
     async function loadCollection(account) {
         for (const item of custom) URL.revokeObjectURL(item.url);
         custom = [];
@@ -463,7 +536,7 @@
         find('print').disabled = true;
         document.body.append(stage);
         try {
-            await Promise.all([document.fonts.ready,...[...stage.querySelectorAll('img')].map(img=>img.decode())]);
+            await Promise.all([document.fonts.ready,...[...stage.querySelectorAll('img')].map(img=>imageLoads.get(img)||img.decode())]);
             fitTitles(stage);
             window.addEventListener('afterprint',cleanup,{once:true});
             document.body.classList.add('edu-printing');
@@ -474,19 +547,31 @@
         }
     }
 
-    find('import').onclick = () => {
+    function openPictureForm(publish) {
+        if (publish && !isAdmin()) return;
+        publishMode=publish;
+        sharedAttempt=undefined;
+        find('dialog-title').textContent=publish ? 'Publish an educational picture' : 'Add to your picture collection';
+        find('dialog-description').textContent=publish
+            ? 'This image will appear in Educational Pictures for all active users. Choose a picture you have permission to share.'
+            : 'Imported pictures are saved on this device for this account.';
+        find('save').textContent=publish ? 'Publish for everyone' : 'Save picture';
         find('form').reset();
         find('import-error').textContent = '';
         find('import-grade').value = find('grade').value;
         find('import-category').value = find('category').value;
         find('import-subject').value = find('subject').value;
         find('dialog').showModal();
-    };
+    }
+    find('import').onclick = ()=>openPictureForm(false);
+    find('share').onclick = ()=>openPictureForm(true);
+    find('retry-shared').onclick = refreshShared;
     find('cancel').onclick = ()=>find('dialog').close();
     find('form').addEventListener('submit',async event=>{
         event.preventDefault();
         const save = find('save');
-        if (save.disabled) return;
+        if (save.disabled || (publishMode && !isAdmin())) return;
+        const publish=publishMode;
         const error = find('import-error');
         const file = find('file').files[0];
         const titles = languages.map(lang=>find('import-'+lang).value.trim());
@@ -502,6 +587,9 @@
             return;
         }
         save.disabled = true;
+        find('cancel').disabled=true;
+        const label=save.textContent;
+        save.textContent=publish ? 'Publishing…' : 'Saving…';
         error.textContent = '';
         const url = URL.createObjectURL(file);
         try {
@@ -509,26 +597,45 @@
             image.src = url;
             await image.decode();
             const matching = [...find('category').options].find(option=>textKey(option.value)===textKey(category));
-            const record = {id:crypto.randomUUID(),owner,titles,category:matching?.value||category,
-                grades:grade?[grade]:grades,subjects:subject?[subject]:[],file};
-            await transaction('readwrite',store=>store.add(record));
-            custom.push({...record,url});
+            const record = {id:crypto.randomUUID(),titles,category:matching?.value||category,
+                grades:grade?[grade]:grades,subjects:subject?[subject]:[]};
+            if (publish) {
+                const signature=JSON.stringify([titles,record.category,record.grades,record.subjects]);
+                if (sharedAttempt?.file===file && sharedAttempt.signature===signature) record.id=sharedAttempt.id;
+                sharedAttempt={id:record.id,file,signature};
+                await nsEducationShared.publish(record,image);
+                sharedRequest++;
+                shared=[{...record,shared:true},...shared.filter(item=>item.id!==record.id)];
+                find('shared-status').textContent='Picture published for all active users.';
+                find('retry-shared').hidden=true;
+                URL.revokeObjectURL(url);
+            } else {
+                await transaction('readwrite',store=>store.add({...record,owner,file}));
+                custom.push({...record,file,url});
+            }
             selected.add(record.id);
             updateCategories();
             find('category').value = record.category;
             find('grade').value = grade||'';
             find('subject').value = subject;
-            find('type').value = 'import';
+            find('type').value = publish ? 'shared' : 'import';
             find('query').value = '';
             renderGallery();
             renderWorksheet();
             find('dialog').close();
         } catch {
             URL.revokeObjectURL(url);
-            error.textContent = 'Could not save this picture. Check that it opens and that device storage is available.';
+            error.textContent = publish
+                ? 'The picture could not be published. Check that it opens, confirm your admin access and connection, and try again.'
+                : 'Could not save this picture. Check that it opens and that device storage is available.';
         } finally {
             save.disabled = false;
+            save.textContent=label;
+            find('cancel').disabled=false;
         }
+    });
+    find('dialog').addEventListener('cancel',event=>{
+        if (find('save').disabled) event.preventDefault();
     });
 
     for (const id of ['grade','category','subject','type','query']) {
@@ -553,10 +660,15 @@
     window.addEventListener('ns-workspace',event=>{
         if (event.detail!=='education') return;
         const account = me?.id;
+        find('share').hidden=!isAdmin();
         if (account && owner!==account) {
+            for (const pending of sharedUrls.values()) pending.then(URL.revokeObjectURL).catch(()=>{});
+            sharedUrls.clear();
+            shared=[];
             owner = account;
             loadCollection(account);
         } else renderWorksheet();
+        refreshShared();
     });
     updateCategories();
     renderGallery();
