@@ -47,6 +47,7 @@
             <div class="edu-toolbar-actions">
                 <button type="button" id="edu-import">＋ Add personal picture</button>
                 <button type="button" id="edu-import-bulk">Add personal pictures in bulk</button>
+                <button type="button" id="edu-ai">Generate AI illustration</button>
                 <button type="button" id="edu-online">Find online pictures</button>
                 <button type="button" id="edu-share" hidden>＋ Publish shared picture</button>
                 <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
@@ -838,6 +839,15 @@
         sizes.delete(editingPicture);
         renderWorksheet();
     };
+    find('ai').onclick=()=>nsSuiteArt.open('education',art=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([art.blob],art.blob.type==='image/png'?'ai-illustration.png':'ai-illustration.jpg',{type:art.blob.type}));
+        openPictureForm(false);
+        find('file').files=transfer.files;
+        find('import-category').value='AI Illustrations';
+        const language=/[\u0d80-\u0dff]/.test(art.name)?'si':/[\u0b80-\u0bff]/.test(art.name)?'ta':'en';
+        find('import-'+language).value=art.name;
+    });
     find('import').onclick = ()=>openPictureForm(false);
     find('online').onclick=()=>openOnlineSearch(Number(find('grade').value));
     find('import-online').onclick=()=>{
