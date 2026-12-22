@@ -231,7 +231,7 @@
         width:100%;
         height:100%;
         border-radius:5px;
-        background-image:url("education-photos/thumbnails.jpg");
+        background-image:url("education-photos/thumbnails.jpg?v=2");
         background-repeat:no-repeat;
     }
 }

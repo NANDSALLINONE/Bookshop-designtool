@@ -53,7 +53,7 @@
                 <div class="edu-gallery" id="edu-gallery"></div>
                 <div class="edu-reference">
                     <a href="https://e-thaksalawa.moe.gov.lk/lcms/?lang=en" target="_blank" rel="noopener">Curriculum reference ↗</a>
-                    <a href="education-photos/credits.html" target="_blank" rel="noopener">Photo credits ↗</a>
+                    <a href="education-photos/credits.html?v=2" target="_blank" rel="noopener">Photo credits ↗</a>
                 </div>
             </aside>
             <div class="edu-preview">
