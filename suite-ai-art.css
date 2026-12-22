@@ -1,0 +1,13 @@
+.suite-ai-art {
+    width:min(600px,calc(100% - 24px));
+    max-height:calc(100dvh - 26px);
+    overflow:auto;
+    padding:18px;
+}
+.suite-ai-art form,.suite-ai-art [data-ai-result] {display:grid;gap:10px}
+.suite-ai-art [hidden] {display:none!important}
+.suite-ai-art h2,.suite-ai-art p {margin:0}
+.suite-ai-art textarea,.suite-ai-art input {width:100%;min-width:0}
+.suite-ai-art img {display:block;width:100%;max-height:36vh;object-fit:contain;background:#edf0f5;border-radius:8px}
+.suite-ai-art form > button {justify-self:start}
+.suite-ai-art-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}

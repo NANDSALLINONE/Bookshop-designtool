@@ -61,7 +61,11 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
     const primaryTools = element('div', 'studio-tool-group');
     const extraTools = element('div', 'studio-tool-group');
     primaryTools.append(moveTool, textTool, templateTool);
-    extraTools.append(keyboardTool, ideasTool);
+    const artTool=button('Generate AI artwork',()=>{
+        const product=mode;
+        nsSuiteArt.open(product,art=>nsSuiteArt.saveTemplate(product,art));
+    });
+    extraTools.append(keyboardTool, ideasTool, artTool);
     toolBar.append(primaryTools, extraTools);
     work.prepend(toolBar);
 
