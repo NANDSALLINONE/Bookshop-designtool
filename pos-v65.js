@@ -78,10 +78,13 @@ init=function() {
  if(initialized)return Promise.resolve();
  if(initializing)return initializing;
  initializing=(async()=>{
-  try {
    const {data:{user},error}=await sb.auth.getUser();
    if(error)throw error;
-   if(!user)return;
+   if(!user){
+    const missing=new Error('Your session ended. Please sign in again.');
+    missing.name='AuthSessionMissingError';
+    throw missing;
+   }
    access=(await query(sb.from('suite_access').select('*').eq('user_id',user.id).maybeSingle()))||{design:true,pos:'none'};
    await oldInit(user,access.design);
    if(!me?.active)return;
@@ -100,6 +103,7 @@ init=function() {
    cards.className='suite-cards';
    const backup=node('div');backup.className='ns-home-actions';
    backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)));
+   if(!access.design)backup.append(button('Generate AI illustration',()=>nsSuiteArt.openDownload()));
    nsSuitePayments.attach(backup,user,me.role==='admin');
    home.append(cards,backup);
    function card(kind,title,desc,fn) {
@@ -116,10 +120,6 @@ init=function() {
    el('login').classList.add('hide');
    nsAccountBackup.start(user.id,access.pos);
    initialized=true;
-  } catch(e) {
-   el('login').classList.remove('hide');
-   el('lerr').textContent=e.message;
-  }
  })().finally(()=>{initializing=null});
  return initializing;
 };

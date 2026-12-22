@@ -16,7 +16,7 @@ const nsSuiteArt=(()=>{
         return data;
     }
 
-    function open(kind,apply) {
+    function open(kind,apply,actionLabel) {
         const preset=presets[kind];
         const dialog=document.createElement('dialog');
         dialog.className='studio-dialog suite-ai-art';
@@ -31,6 +31,7 @@ const nsSuiteArt=(()=>{
                     </select>
                 </label>
                 <button class="p" type="submit">Generate image</button>
+                <p data-ai-quota hidden></p>
                 <p role="status" aria-live="polite"></p>
                 <div data-ai-result hidden>
                     <img alt="Generated artwork preview">
@@ -47,12 +48,14 @@ const nsSuiteArt=(()=>{
         const generate=find('[type=submit]'),use=find('[data-apply]'),close=find('[data-close]');
         const prompt=form.elements.prompt,name=form.elements.artName,provider=form.elements.provider;
         let availability;
+        const quotaDisplay=find('[data-ai-quota]');
         find('h2').textContent=preset.heading;
         prompt.placeholder=preset.placeholder;
-        use.textContent=preset.action;
+        use.textContent=actionLabel||preset.action;
         let result, objectUrl, busy=false;
         function updateAvailability() {
-            const enabled=Boolean(availability?.[provider.value]);
+            const quota=availability?.quota;
+            const enabled=Boolean(availability?.[provider.value])&&quota?.accountRemaining!==0&&quota?.sharedRemaining!==0;
             generate.disabled=busy||!enabled;
             return enabled;
         }
@@ -95,7 +98,10 @@ const nsSuiteArt=(()=>{
                 status.textContent=kind==='education'?'Review the AI illustration before adding it to a worksheet.':'Review the artwork before saving. Your sticker or cover text stays editable.';
             } catch(error) {
                 status.textContent=error.message||'The image could not be generated.';
-            } finally {setBusy(false);}
+            } finally {
+                await refreshQuota().catch(()=>{});
+                if (dialog.open) setBusy(false);
+            }
         };
         use.onclick=async()=>{
             if (busy||!result) return;
@@ -111,18 +117,27 @@ const nsSuiteArt=(()=>{
         };
         document.body.append(dialog);
         dialog.showModal();
+        function showQuota() {
+            const quota=availability?.quota;
+            quotaDisplay.hidden=!quota;
+            if (quota) quotaDisplay.textContent=`${quota.accountRemaining} of ${quota.accountLimit} attempts left for your account. ${quota.sharedRemaining} shared attempts left. Resets at 5:30 a.m. Sri Lanka time.`;
+        }
+        async function refreshQuota() {
+            const data=await invoke({kind,action:'status'});
+            if (!dialog.open) return;
+            availability=data;
+            find('[data-ai-provider]').hidden=!data?.paid;
+            showQuota();
+        }
         function describeProvider() {
-            const enabled=updateAvailability();
-            status.textContent=enabled
+            updateAvailability();
+            status.textContent=availability?.[provider.value]
                 ?provider.value==='free'?'Free generation uses the shop’s daily allowance.':'Paid generation uses the shop’s OpenAI API balance.'
                 :'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.';
         }
         provider.onchange=describeProvider;
-        invoke({kind,action:'status'}).then(data=>{
-            if (!dialog.open) return;
-            availability=data;
-            find('[data-ai-provider]').hidden=!data?.paid;
-            describeProvider();
+        refreshQuota().then(()=>{
+            if (dialog.open) describeProvider();
         }).catch(error=>{if (dialog.open) status.textContent=error.message;});
     }
 
@@ -143,5 +158,12 @@ const nsSuiteArt=(()=>{
         nsNotify('AI artwork saved to your personal templates.');
     }
 
-    return {open,saveTemplate};
+    function openDownload() {
+        open('education',art=>{
+            const filename=art.name.replace(/[^\p{L}\p{M}\p{N} _-]/gu,'-').trim()||'AI illustration';
+            download(art.blob,filename+(art.blob.type==='image/png'?'.png':'.jpg'));
+        },'Download image');
+    }
+
+    return {open,openDownload,saveTemplate};
 })();
