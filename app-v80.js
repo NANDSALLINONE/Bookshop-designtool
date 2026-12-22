@@ -1,5 +1,7 @@
 "use strict";
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth:{persistSession:true,autoRefreshToken:true}
+});
 const $ = (id) => document.getElementById(id);
 let me;
 let designs = [];
@@ -19,27 +21,82 @@ const BASE = [
     ['Iskoola Pota', 'unicode'], ['Noto Sans Sinhala', 'unicode'], ['Arial', 'english'],
     ['Georgia', 'english'], ['Times New Roman', 'english'], ['Comic Sans MS', 'english'],
 ];
-async function login() {
-    const { error } = await sb.auth.signInWithPassword({ email: $('em').value, password: $('pw').value });
-    if (error) {
-        $('lerr').textContent = error.message;
-        return;
-    }
-    await init();
+function sessionEnded(error) {
+    return error?.name==='AuthSessionMissingError'||[
+        'refresh_token_not_found','refresh_token_already_used','session_not_found','session_expired','bad_jwt','user_not_found'
+    ].includes(error?.code);
 }
-async function init(user, designAccess) {
-    if (!user)
-        return;
-    const { data, error } = await sb.from('profiles').select('*').eq('id', user.id).single();
-    me = data;
-    if (error || !me || !me.active) {
-        await sb.auth.signOut();
-        $('lerr').textContent = error
-            ? `Profile error: ${error.message} (user ${user.id})`
-            : 'Account not active. Contact admin.';
-        return;
-    }
 
+function showSessionRestore(message,retry=false) {
+    $('login').classList.add('hide');
+    $('session-restore').hidden=false;
+    $('session-status').textContent=message;
+    $('session-retry').hidden=!retry;
+}
+
+function showLogin(message='') {
+    $('session-restore').hidden=true;
+    $('login').classList.remove('hide');
+    $('lerr').textContent=message;
+}
+
+async function restoreSuiteSession() {
+    showSessionRestore('Restoring your sign-in…');
+    try {
+        const {data,error}=await sb.auth.getSession();
+        if (error) throw error;
+        if (!data?.session) return showLogin();
+        await init();
+        $('session-restore').hidden=true;
+    } catch(error) {
+        if (sessionEnded(error)||error?.name==='SuiteInactiveAccount') {
+            showLogin(error?.name==='SuiteInactiveAccount'?error.message:'Your session ended. Please sign in again.');
+        } else {
+            showSessionRestore('Could not reach your workspace. Check your connection and try again.',true);
+        }
+    }
+}
+
+async function login() {
+    const button=$('login-submit');
+    if (button.disabled) return;
+    button.disabled=true;
+    try {
+        const {error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+        if (error) return showLogin(error.message);
+        $('pw').value='';
+        await restoreSuiteSession();
+    } catch(error) {
+        showLogin(error.message||'Could not sign in. Try again.');
+    } finally {
+        button.disabled=false;
+    }
+}
+
+async function logoutSuite() {
+    const button=$('suite-logout');
+    if (button) button.disabled=true;
+    try {
+        const {error}=await sb.auth.signOut({scope:'local'});
+        if (error) throw error;
+        location.reload();
+    } catch {
+        if (button) button.disabled=false;
+        nsNotify('Could not sign out. Try again when you are connected.');
+    }
+}
+
+async function init(user, designAccess) {
+    if (!user) return;
+    const {data,error}=await sb.from('profiles').select('*').eq('id',user.id).maybeSingle();
+    if (error) throw error;
+    me=data;
+    if (!me?.active) {
+        await sb.auth.signOut({scope:'local'});
+        const inactive=new Error('Account not active. Contact your administrator.');
+        inactive.name='SuiteInactiveAccount';
+        throw inactive;
+    }
 
     const allowed = me.role === 'admin' ? Object.keys(PRODUCTS) : (me.products?.length ? me.products.filter(p => Object.hasOwn(PRODUCTS, p)) : ['name_sticker']);
     const tabs = [...allowed.map(p => [p, PRODUCTS[p]]),
@@ -48,7 +105,7 @@ async function init(user, designAccess) {
     if (me.role !== 'admin')
         $('dvl').classList.add('hide');
     $('nav').innerHTML = tabs.map(t => `<button id="t-${t[0]}" onclick="tab('${t[0]}')">${t[1]}</button>`).join('') +
-        `<span id="suite-account">${esc(me.shop || me.email || "")}</span><button id="suite-logout" onclick="sb.auth.signOut().then(()=>location.reload())">Logout</button>`;
+        `<span id="suite-account">${esc(me.shop || me.email || "")}</span><button id="suite-logout" onclick="logoutSuite()">Logout</button>`;
     if (designAccess || me.role === 'admin') await loadAll();
     // Suite initialization selects Home after permissions are loaded.
 }
@@ -466,7 +523,16 @@ async function mkUser() {
     $('umsg').textContent = 'Created ✓';
     loadUsers();
 }
-window.addEventListener('DOMContentLoaded', () => { sb.auth.getSession().then(r => { if(r.data.session) return init(); }).catch(e => $('lerr').textContent=e.message); });
+window.addEventListener('DOMContentLoaded',()=>{
+    $('session-retry').onclick=restoreSuiteSession;
+    restoreSuiteSession();
+    sb.auth.onAuthStateChange(event=>{
+        if (event==='SIGNED_OUT'&&!$('app').classList.contains('hide')) {
+            $('app').classList.add('hide');
+            window.setTimeout(()=>location.reload(),0);
+        }
+    });
+});
 /* ================= multi-product additions ================= */
 function heads() {
     const H = mode === 'cover' ? ['Title / Subject', 'Name', 'Class', 'School'] : ['Name', 'Line 2 (class)', 'Line 3 (subject)', 'Line 4 (school)'];

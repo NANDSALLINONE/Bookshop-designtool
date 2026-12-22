@@ -34,7 +34,7 @@ Deno.serve(async request=>{
         const preset=presets[kind as keyof typeof presets];
         const products=member.products?.length?member.products:['name_sticker'];
         if (kind!=='education'&&member.role!=='admin'&&!products.includes(kind)) return json({error:'This workspace is unavailable to your account.'},403);
-        if (member.role!=='admin') {
+        if (kind!=='education'&&member.role!=='admin') {
             const access=await fetch(base+'/rest/v1/suite_access?select=design&user_id=eq.'+id,{headers,...timeout()});
             if (!access.ok||(await access.json())[0]?.design===false) return json({error:'Design Studio access is required.'},403);
         }
@@ -42,7 +42,17 @@ Deno.serve(async request=>{
         const cfToken=env('SUITE_IMAGE_CLOUDFLARE_API_TOKEN');
         const free=Boolean(cfAccount&&/^[a-f0-9]{32}$/i.test(cfAccount)&&cfToken);
         const key=env('SUITE_IMAGE_ENABLE_PAID')==='true'?env('SUITE_IMAGE_OPENAI_API_KEY'):undefined;
-        if (data.action==='status') return json({enabled:free,free,paid:Boolean(key)});
+        const quotaRequest=(rpc:string)=>fetch(base+'/rest/v1/rpc/'+rpc,{
+            method:'POST',headers:{Authorization:'Bearer '+service,apikey:service,'Content-Type':'application/json'},
+            body:JSON.stringify({account_id:id}),...timeout()
+        });
+        const readQuota=async()=>{
+            const response=await quotaRequest('suite_image_quota');
+            if (!response.ok) return null;
+            const data=await response.json();
+            return data&&Number.isInteger(data.accountRemaining)&&Number.isInteger(data.sharedRemaining)?data:null;
+        };
+        if (data.action==='status') return json({enabled:free,free,paid:Boolean(key),quota:await readQuota()});
         const provider=data.provider??'free';
         if (provider!=='free'&&provider!=='paid') return json({error:'Choose a supported image provider.'},400);
         if (provider==='free'&&!free) return json({error:'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.'},503);
@@ -50,12 +60,15 @@ Deno.serve(async request=>{
         const prompt=typeof data.prompt==='string'?data.prompt.trim():'';
         if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);
 
-        const reserve=await fetch(base+'/rest/v1/rpc/reserve_suite_image',{
-            method:'POST',headers:{Authorization:'Bearer '+service,apikey:service,'Content-Type':'application/json'},
-            body:JSON.stringify({account_id:id}),...timeout()
-        });
+        const reserve=await quotaRequest('reserve_suite_image');
         if (!reserve.ok) return json({error:'The generation limit could not be checked. Try later.'},503);
-        if (await reserve.json()!==true) return json({error:'The daily image generation limit has been reached. Try again tomorrow.'},429);
+        if (await reserve.json()!==true) {
+            const quota=await readQuota();
+            const error=quota?.accountRemaining===0
+                ?'You have used your daily image allowance. It resets at 5:30 a.m. in Sri Lanka.'
+                :'The shared daily image allowance is used up. It resets at 5:30 a.m. in Sri Lanka.';
+            return json({error,quota},429);
+        }
 
         const brief=preset.brief+' Illustration request: '+prompt;
         let response:Response;
