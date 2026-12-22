@@ -750,3 +750,12 @@
 @media print {
     .arrange-toolbar,.arrange-outlines {display: none !important}
 }
+
+@media screen {
+    #project-status {display:block;max-width:clamp(7rem,20vw,18rem);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--muted)}
+    #project-status:empty {display:none}
+    .ns-project-choice {display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+    @media(max-width:575px) {
+        #project-status {max-width:6.5rem}
+    }
+}

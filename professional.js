@@ -388,7 +388,25 @@
             capture();
         }
     });
-    window.addEventListener('ns-project-restored', capture);
+    window.nsStudioProjectState = {
+        snapshot(product) {
+            return snapshot(product==='shapes'?'shapeRows':'rows');
+        },
+        restore(product,payload,preview) {
+            const kind=product==='shapes'?'shapeRows':'rows';
+            const state={...payload, defaults:payload.defaults||{}, format:payload.format||{}, controls:{...payload.controls}};
+            if (kind==='shapeRows') {
+                state.controls.sgpy ??= state.controls.sgp ?? '3';
+                state.controls['shape-cut-marks'] ??= false;
+                state.controls['shape-show-ruler'] ??= false;
+            }
+            restore(kind,state,preview);
+        }
+    };
+    window.addEventListener('ns-project-restored',event=>{
+        if (event.detail?.resetHistory) timeline.delete(active);
+        capture();
+    });
     window.addEventListener('ns-edit-completed', capture);
     for (const box of [$('pages'),$('spages')]) {
         const tabs = $(box.id+'-tabs');
