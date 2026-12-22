@@ -1,0 +1,19 @@
+.ns-dictionary {
+    width:min(640px,calc(100% - 24px));
+    max-height:calc(100dvh - 28px);
+    overflow:auto;
+    padding:20px;
+}
+.ns-dictionary form,.ns-dictionary dl {display:grid;gap:8px}
+.ns-dictionary-search {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:8px;align-items:end}
+.ns-dictionary-search input,.ns-dictionary-search select {width:100%;min-width:0}
+.ns-dictionary h2,.ns-dictionary h3,.ns-dictionary p,.ns-dictionary dl {margin:0}
+.ns-dictionary dl {grid-template-columns:max-content minmax(0,1fr)}
+.ns-dictionary dt {font-weight:650}
+.ns-dictionary dd {margin:0;overflow-wrap:anywhere}
+.ns-dictionary ul {margin:6px 0;padding-inline-start:20px}
+.ns-dictionary [data-close] {justify-self:end}
+.edu-title-translation {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#edu-dialog .edu-title-translation > label {display:flex;flex-direction:row;align-items:center;gap:6px}
+#edu-dialog .edu-title-translation input {width:auto}
+@media(max-width:600px) {.ns-dictionary-search{grid-template-columns:minmax(0,1fr)}}

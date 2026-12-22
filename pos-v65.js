@@ -102,7 +102,7 @@ init=function() {
    const cards=node('div');
    cards.className='suite-cards';
    const backup=node('div');backup.className='ns-home-actions';
-   backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)));
+   backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)),button('Dictionary',()=>nsSuiteDictionary.open()));
    if(!access.design)backup.append(button('Generate AI illustration',()=>nsSuiteArt.openDownload()));
    nsSuitePayments.attach(backup,user,me.role==='admin');
    home.append(cards,backup);

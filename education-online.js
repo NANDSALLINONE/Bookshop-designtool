@@ -116,6 +116,19 @@ const nsEducationOnline = (() => {
         }));
     }
 
+    function lookupTitle(value,source,items) {
+        const index=languages.indexOf(source);
+        const options=items.filter(item=>item.titles[index]);
+        const exact=options.find(item=>normalize(item.titles[index])===normalize(value));
+        const correction=exact?'':closest(value,options.map(item=>item.titles[index]));
+        return {correction,known:exact||options.find(item=>item.titles[index]===correction)};
+    }
+
+    async function translateTitles(value,source,items,signal) {
+        const {correction,known}=lookupTitle(value,source,items);
+        return {correction,titles:known?known.titles:await suggestions(correction||value,source,signal)};
+    }
+
     function open({items,categories,grade,published}) {
         const dialog=document.createElement('dialog');
         dialog.className='studio-dialog edu-dialog edu-online';
@@ -279,14 +292,11 @@ const nsEducationOnline = (() => {
             clearTimeout(timer);
             suggestController?.abort();
             const controller=suggestController=new AbortController();
-            const source=fields.language.value,index=languages.indexOf(source);
+            const source=fields.language.value;
             const raw=fields.mainTitle.value.trim();
             if (!raw || !chosen || publishing) return;
-            const scopedItems=items.filter(item=>item.titles[index]);
-            const exact=scopedItems.find(item=>normalize(item.titles[index])===normalize(raw));
-            const correction=exact?'':closest(raw,scopedItems.map(item=>item.titles[index]));
+            const {correction,known}=lookupTitle(raw,source,items);
             const label=correction||raw;
-            const known=exact||scopedItems.find(item=>item.titles[index]===correction);
             const previous=languages.map(lang=>fields[lang].value);
             const previousCategory=fields.category.value;
             const selected=chosen;
@@ -426,5 +436,5 @@ const nsEducationOnline = (() => {
         dialog.showModal();
     }
 
-    return {open};
+    return {open,translateTitles};
 })();
