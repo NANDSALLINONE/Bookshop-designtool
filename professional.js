@@ -10,7 +10,7 @@
     };
     const icons = {
         home: '⌂', design: '✎', pos: '▣', name_sticker: '▱', cover: '▤', shapes: '◇',
-        cv: '▧', education: '▨', dsn: '⊞', fnt: 'Aa', usr: '♙', 'suite-logout': '↪'
+        cv: '▧', education: '▨', dsn: '⊞', dictionary: '▥', fnt: 'Aa', usr: '♙', 'suite-logout': '↪'
     };
     function element(tag, cls, text) {
         const el = document.createElement(tag);
