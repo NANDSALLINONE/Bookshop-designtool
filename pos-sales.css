@@ -1,0 +1,10 @@
+.pos-comparison-group{margin:.85rem 0}
+.pos-comparison-group > strong{display:block;font-size:.85rem;overflow-wrap:anywhere}
+.pos-comparison .pos-chart-row{grid-template-columns:4.25rem minmax(2rem,1fr) minmax(3.5rem,auto)}
+.pos-comparison .pos-track > .pos-chart-sales,.pos-chart-legend .sales-key::before{background:#4e65d5}
+.pos-comparison .pos-track > .pos-chart-cost,.pos-chart-legend .cost-key::before{background:#087f68}
+.pos-comparison .pos-track > .pos-chart-negative{background:#ac395c}
+.pos-chart-legend{display:flex;gap:.85rem;flex-wrap:wrap;font-size:.82rem}
+.pos-chart-legend span::before{content:'';display:inline-block;width:.65rem;height:.65rem;margin-right:.3rem;border-radius:2px}
+#v-pos details textarea{width:100%;margin:.25rem 0 .55rem}
+.ns-pos-dialog .pos-table-scroll input[type=number]{min-width:5.5rem}

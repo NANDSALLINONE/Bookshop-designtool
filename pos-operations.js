@@ -198,41 +198,51 @@ window.nsPosTools = (() => {
                     ])),element('p','Known-cost total: '+currency+' '+total.toFixed(2)));
                 printDocument('Goods Received Note GRN-'+receipt.number,content);
             }
-            function createReceipt() {
-                const options=suppliers.filter(supplier=>supplier.active);
-                const products=tracked.filter(item=>item.active);
+            async function createReceipt(existing) {
+                if(existing && !errorIf(await sb.rpc('pos_grn_editable',{p_id:existing.id}))) {
+                    throw Error('This GRN is locked because related stock has moved or the original stock posting could not be confirmed.');
+                }
+                const recordedItems=new Set(existing?.lines.map(line=>String(line.item))||[]);
+                const options=suppliers.filter(supplier=>supplier.active||supplier.id===existing?.supplier);
+                const products=tracked.filter(item=>item.active||recordedItems.has(String(item.id)));
                 if(!options.length||!products.length) throw Error('Receiving requires an active supplier and an active tracked product.');
                 const supplier=select([['Choose a supplier',''],...options.map(s=>[s.name,s.id])]);
                 supplier.required=true;
-                const reference=element('input');reference.maxLength=120;
+                if(existing) supplier.value=existing.supplier;
+                const reference=element('input');reference.maxLength=120;reference.value=existing?.supplier_reference||'';
                 const lines=element('div',undefined,'pos-dialog-fields');
                 const entries=[];
-                const receiptId=crypto.randomUUID();
-                const {dialog,content,submit}=formDialog('Receive goods',async()=>{
+                const receiptId=existing?.id||crypto.randomUUID();
+                const {dialog,content,submit}=formDialog(existing?'Edit GRN-'+existing.number:'Receive goods',async()=>{
                     const data=entries.map(entry=>({
                         item:entry.item.value,qty:Number(entry.qty.value),
                         cost:entry.cost.value===''?null:Number(entry.cost.value)
                     }));
                     if(!data.length)throw Error('Add a receipt line.');
                     if(new Set(data.map(entry=>entry.item)).size!==data.length)throw Error('Combine quantities for repeated products.');
-                    const result=errorIf(await sb.rpc('pos_receive_grn',{
-                        p_id:receiptId,p_supplier:supplier.value,p_reference:reference.value.trim(),p_lines:data
-                    }));
+                    const arguments_={p_id:receiptId,p_supplier:supplier.value,p_reference:reference.value.trim(),p_lines:data};
+                    if(existing) arguments_.p_expected=existing.request_payload;
+                    const result=errorIf(await sb.rpc(existing?'pos_edit_grn':'pos_receive_grn',arguments_));
                     const receipt=Array.isArray(result)?result[0]:result;
                     if(receipt?.number && Array.isArray(receipt.lines)) receiptPrint(receipt);
-                    else nsNotify('Stock was posted. Open GRN history to print the receipt.');
+                    else nsNotify('Stock was updated. Open GRN history to print the receipt.');
                     // Refresh failure does not make a posted receipt appear unsaved.
                     try {await reload();}
                     catch(error) {nsNotify('Stock was posted. Refresh inventory to view the new quantities. '+error.message);}
                 });
-                submit.textContent='Post stock & print GRN';
-                function addLine() {
+                submit.textContent=existing?'Save changes & print GRN':'Post stock & print GRN';
+                function addLine(existingLine) {
                     if(entries.length>=100)throw Error('A receipt supports up to 100 products.');
                     const row=element('div',undefined,'pos-receipt-line');
                     const item=select([['Choose a product',''],...products.map(p=>[p.name,p.id])]);
                     item.required=true;
                     const qty=element('input');qty.type='number';qty.required=true;qty.min='.001';qty.step='.001';qty.max='100000';qty.value='1';
                     const cost=element('input');cost.type='number';cost.min='0';cost.step='.01';cost.max='9999999';
+                    if(existingLine) {
+                        item.value=existingLine.item;
+                        qty.value=existingLine.qty;
+                        cost.value=existingLine.cost??'';
+                    }
                     const entry={item,qty,cost};
                     row.append(field('Product',item),field('Quantity received',qty),field('Unit cost (optional)',cost),
                         action('Remove',()=>{entries.splice(entries.indexOf(entry),1);row.remove();}));
@@ -241,8 +251,9 @@ window.nsPosTools = (() => {
                 }
                 content.append(field('Supplier',supplier),field('Supplier invoice / delivery reference',reference),
                     lines,action('Add product line',addLine),
-                    element('small','Posting increases stock for every line. Receipt costs are recorded on the GRN.'));
-                addLine();document.body.append(dialog);dialog.showModal();
+                    element('small',existing?'Saving adjusts stock by the quantity change. Related stock must still be untouched.':
+                        'Posting increases stock for every line. Receipt costs are recorded on the GRN.'));
+                if(existing) existing.lines.forEach(addLine); else addLine();document.body.append(dialog);dialog.showModal();
             }
             receiving.replaceChildren(
                 action('Add supplier',()=>supplierDialog(null)),
@@ -251,14 +262,14 @@ window.nsPosTools = (() => {
                         table(['Supplier','Contact','Status',''],suppliers.map(s=>[s.name,s.contact,s.active?'Active':'Inactive',
                             action('Edit',()=>supplierDialog(s))])));
                 }),
-                action('Receive goods / GRN',createReceipt,'p'),
+                action('Receive goods / GRN',()=>createReceipt(),'p'),
                 action('GRN history',async()=>{
-                    const records=errorIf(await sb.from('pos_grns').select('id,number,supplier_name,supplier_reference,received_at,lines')
+                    const records=errorIf(await sb.from('pos_grns').select('id,number,supplier,supplier_name,supplier_reference,received_at,lines,request_payload')
                         .order('received_at',{ascending:false}).order('id',{ascending:false}).limit(200));
                     history.replaceChildren(element('h3','Recent Goods Received Notes'),
-                        table(['Number','Supplier','Reference','Received',''],records.map(r=>[
+                        table(['Number','Supplier','Reference','Received','',''],records.map(r=>[
                             'GRN-'+r.number,r.supplier_name,r.supplier_reference,new Date(r.received_at).toLocaleString(),
-                            action('Print GRN',()=>receiptPrint(r))
+                            action('Print GRN',()=>receiptPrint(r)),action('Edit GRN',()=>createReceipt(r))
                         ])));
                 })
             );
@@ -267,5 +278,73 @@ window.nsPosTools = (() => {
         }
     }
 
-    return {element,action,field,select,errorIf,missing,table,printDocument,csvFile,inventory};
+    function printReturn(receipt,currency) {
+        const content=element('div');
+        content.append(element('p','Original invoice '+receipt.number+' · '+new Date(receipt.created_at).toLocaleString()),
+            table(['Product','Returned quantity','Restocked','Refund'],receipt.lines.map(line=>[
+                line.name,line.qty,line.restocked_item?'Yes':'—',currency+' '+Number(line.amount).toFixed(2)
+            ])),element('p','Refund total: '+currency+' '+Number(receipt.total).toFixed(2)),
+            element('p','Original payment method: '+receipt.payment));
+        if(receipt.remark) content.append(element('p','Remarks: '+receipt.remark));
+        printDocument('Return receipt',content);
+    }
+
+    function returnSale(sale,{reload,currency}) {
+        const existing=sale.config?.ns_returns||[];
+        const remaining=sale.lines.map((line,index)=>Math.max(0,Math.round(1000*(
+            Number(line.qty)-existing.flatMap(receipt=>receipt.lines)
+                .filter(row=>row.line===index).reduce((sum,row)=>sum+Number(row.qty),0)
+        ))/1000));
+        if(!remaining.some(qty=>qty>0)) throw Error('All items on this invoice have already been returned.');
+        const remark=element('textarea');
+        remark.maxLength=1000;
+        remark.rows=2;
+        const returnId=crypto.randomUUID();
+        const controls=sale.lines.map((line,index)=>{
+            const quantity=element('input');
+            quantity.type='number';quantity.min='0';quantity.max=remaining[index];quantity.step='.001';
+            quantity.placeholder='0';quantity.disabled=!remaining[index];
+            quantity.setAttribute('aria-label','Return quantity for '+line.name+' (line '+(index+1)+')');
+            return quantity;
+        });
+        const {dialog,content,submit}=formDialog('Return items · Invoice '+sale.number,async()=>{
+            const lines=controls.map((input,line)=>({line,qty:Number(input.value)})).filter(entry=>entry.qty>0);
+            if(!lines.length) throw Error('Enter the quantity to return.');
+            const receipt=errorIf(await sb.rpc('pos_record_return',{
+                p_id:returnId,p_sale:sale.id,p_lines:lines,p_remark:remark.value.trim()
+            }));
+            nsNotify('Return recorded. Refund amount: '+currency+' '+Number(receipt.total).toFixed(2)+'. Issue the refund using your payment method.');
+            printReturn(receipt,currency);
+            try { await reload(); } catch(error) { nsNotify('The return was saved. Refresh POS to see the updated stock.'); }
+        });
+        submit.textContent='Record return & print';
+        const listing=element('div',undefined,'pos-table-scroll');
+        listing.append(table(['Product','Sold','Available to return','Return quantity'],sale.lines.map((line,index)=>[
+            line.name,line.qty,remaining[index],controls[index]
+        ])));
+        content.append(element('p','Tracked products are added back to stock. Discounts from the original bill are included in the refund amount.'),
+            listing,field('Return remarks (optional)',remark));
+        if(existing.length) {
+            const receipts=element('div',undefined,'pos-action-group');
+            existing.forEach(receipt=>receipts.append(action('Reprint return · '+new Date(receipt.created_at).toLocaleDateString(),
+                ()=>printReturn(receipt,currency))));
+            content.append(receipts);
+        }
+        document.body.append(dialog);dialog.showModal();
+    }
+
+    function findReturn(context) {
+        const number=element('input');
+        number.required=true;number.inputMode='numeric';number.pattern='[0-9]+';
+        const {dialog,content,submit}=formDialog('Find a bill to return',async()=>{
+            const sale=errorIf(await sb.from('pos_sales').select('*').eq('number',number.value.trim()).maybeSingle());
+            if(!sale) throw Error('No invoice found with that number.');
+            returnSale(sale,context);
+        });
+        submit.textContent='Find invoice';
+        content.append(field('Invoice number (digits only)',number));
+        document.body.append(dialog);dialog.showModal();
+    }
+
+    return {element,action,field,select,errorIf,missing,table,printDocument,csvFile,inventory,returnSale,findReturn,printReturn};
 })();
