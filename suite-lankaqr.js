@@ -122,7 +122,7 @@ const nsSuiteLankaQR=(()=>{
 
         async function review(order,decision,controls) {
             const instruction=decision==='verified'
-                ?'Verify only after checking the received LKR '+format.format(order.amount_lkr)+' and reference '+order.transaction_reference+' in the Dialog Pay Business transaction history. Mark this payment verified?'
+                ?'Verify only after checking the received LKR '+format.format(order.amount_lkr)+' and reference '+order.transaction_reference+' in the Dialog Pay Business transaction history. Verify this payment and add 30 days of access?'
                 :'Reject the submitted reference '+order.transaction_reference+'?';
             if (!window.confirm(instruction)) return;
             controls.forEach(control=>{control.disabled=true;});
@@ -131,9 +131,9 @@ const nsSuiteLankaQR=(()=>{
                     status:decision,reviewed_by:user.id,reviewed_at:new Date().toISOString()
                 }).eq('id',order.id).eq('status','pending').select('id').maybeSingle();
                 if (error?.code==='23505') throw Error('That transaction reference has already been verified.');
-                if (error||!data) throw Error('Could not update the payment. Refresh and try again.');
+                if (error||!data) throw Error(error?.message||'Could not update the payment. Refresh and try again.');
                 await refreshHistory();
-                explain(decision==='verified'?'Payment verified. Activate the account’s plan separately.':'Payment rejected.');
+                explain(decision==='verified'?'Payment verified and 30 days of access added.':'Payment rejected.');
             } catch(error) {
                 explain(error.message);
             } finally {controls.forEach(control=>{control.disabled=false;});}

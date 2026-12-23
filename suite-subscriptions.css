@@ -1,0 +1,10 @@
+.ns-subscription-panel{margin:1rem 0;padding:1rem 1.25rem;border:1px solid var(--line,#aab7cc);border-radius:12px;max-width:44rem}
+.ns-subscription-panel h2{margin:0 0 .4rem;font-size:1.125rem}
+.ns-subscription-panel p{margin:.25rem 0 .65rem}
+.ns-subscription-panel button{min-width:0!important;padding:.55rem .8rem!important;font-size:.9rem!important}
+.ns-subscription-notice{display:block;padding:.55rem 1rem;background:#fef3c7;color:#713f12;font-weight:600}
+.ns-subscription-dialog form{display:grid;gap:.6rem}
+.ns-subscription-dialog p{overflow-wrap:anywhere}
+.ns-subscription-dialog{width:min(90vw,30rem)}
+.ns-subscription-panel [hidden],.ns-subscription-notice[hidden],#v-home .suite-cards[hidden],#v-home .ns-home-actions [hidden]{display:none!important}
+@media print{.ns-subscription-notice,.ns-subscription-dialog{display:none!important}}

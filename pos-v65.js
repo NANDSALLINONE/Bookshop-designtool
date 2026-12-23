@@ -63,6 +63,7 @@ async function openPOS() {
 }
 window.tab=function(t) {
  const admin=['usr','fnt'].includes(t);
+ if(t!=='home'&&!nsSuiteSubscriptions.canWork(me))return;
  if(t==='pos'&&access.pos==='none')return;
  if(admin&&me?.role!=='admin')return;
  if(!['pos','home'].includes(t)&&!admin&&(!access.design||!studioViews.includes(t)))return;
@@ -87,8 +88,8 @@ init=function() {
    }
    access=(await query(sb.from('suite_access').select('*').eq('user_id',user.id).maybeSingle()))||{design:true,pos:'none'};
    await oldInit(user,access.design);
-   if(!me?.active)return;
-   if(me.role==='admin')access={design:true,pos:'stock'};
+   if(!nsSuiteSubscriptions.canWork(me))access={design:false,pos:'none'};
+   if(me.role==='admin'&&nsSuiteSubscriptions.canWork(me))access={design:true,pos:'stock'};
    const nav=el('nav');
    studioViews=[...nav.querySelectorAll('button[id^="t-"]')].map(b=>b.id.slice(2)).filter(t=>!['usr','fnt'].includes(t));
    if(access.design){
@@ -109,10 +110,13 @@ init=function() {
    const cards=node('div');
    cards.className='suite-cards';
    const backup=node('div');backup.className='ns-home-actions';
-   backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)),button('Dictionary',()=>nsSuiteDictionary.open()));
-   if(!access.design)backup.append(button('Generate AI illustration',()=>nsSuiteArt.openDownload()));
+   if(nsSuiteSubscriptions.canWork(me)){
+    backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)),button('Dictionary',()=>nsSuiteDictionary.open()));
+    if(!access.design)backup.append(button('Generate AI illustration',()=>nsSuiteArt.openDownload()));
+   }
    nsSuitePayments.attach(backup,user,me.role==='admin');
    home.append(cards,backup);
+   nsSuiteSubscriptions.attachHome(home,backup,user,me);
    function card(kind,title,desc,fn) {
     const b=button('',fn);
     b.dataset.card=kind;
@@ -121,11 +125,11 @@ init=function() {
    }
    if(access.design)card('design','Design Studio','Stickers, cover pages, shapes and CVs',design);
    if(access.pos!=='none')card('pos','Point of Sale',stock()?'Billing, inventory and sales reports':'Billing, products and sales reports',()=>tab('pos'));
-   if(!access.design&&access.pos==='none')home.append(node('p','Contact your administrator to enable a workspace.'));
+   if(nsSuiteSubscriptions.canWork(me)&&!access.design&&access.pos==='none')home.append(node('p','Contact your administrator to enable a workspace.'));
    tab('home');
    el('app').classList.remove('hide');
    el('login').classList.add('hide');
-   nsAccountBackup.start(user.id,access.pos);
+   if(nsSuiteSubscriptions.canWork(me))nsAccountBackup.start(user.id,access.pos);
    initialized=true;
  })().finally(()=>{initializing=null});
  return initializing;

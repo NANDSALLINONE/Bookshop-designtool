@@ -91,22 +91,17 @@ async function init(user, designAccess) {
     const {data,error}=await sb.from('profiles').select('*').eq('id',user.id).maybeSingle();
     if (error) throw error;
     me=data;
-    if (!me?.active) {
-        await sb.auth.signOut({scope:'local'});
-        const inactive=new Error('Account not active. Contact your administrator.');
-        inactive.name='SuiteInactiveAccount';
-        throw inactive;
-    }
-
+    if (!me) throw new Error('Your account profile is temporarily unavailable.');
+    const workspaceAllowed = nsSuiteSubscriptions.canWork(me);
     const allowed = me.role === 'admin' ? Object.keys(PRODUCTS) : (me.products?.length ? me.products.filter(p => Object.hasOwn(PRODUCTS, p)) : ['name_sticker']);
-    const tabs = [...allowed.map(p => [p, PRODUCTS[p]]),
+    const tabs = !workspaceAllowed ? [] : [...allowed.map(p => [p, PRODUCTS[p]]),
         ['cv', 'CV Editor'], ['education', 'Educational Pictures'], ['dsn', 'Template Library'], ...(me.role === 'admin' ? [['fnt', 'Fonts'], ['usr', 'Users']] : [])];
     $('dp').innerHTML = allowed.filter(p => p !== 'shapes').map(p => `<option value="${p}">${PRODUCTS[p]}</option>`).join('');
     if (me.role !== 'admin')
         $('dvl').classList.add('hide');
     $('nav').innerHTML = tabs.map(t => `<button id="t-${t[0]}" onclick="tab('${t[0]}')">${t[1]}</button>`).join('') +
         `<span id="suite-account">${esc(me.shop || me.email || "")}</span><button id="suite-logout" onclick="logoutSuite()">Logout</button>`;
-    if (designAccess || me.role === 'admin') await loadAll();
+    if (workspaceAllowed && (designAccess || me.role === 'admin')) await loadAll();
     // Suite initialization selects Home after permissions are loaded.
 }
 async function loadAll() {
@@ -498,12 +493,16 @@ async function saveF() {
 async function loadUsers() {
     const { data, error } = await sb.from('profiles').select('*').order('email');
     if (error) throw Error(error.message);
-    $('ulist').innerHTML = '<tr><th>Email<th>Shop<th>Role<th>Active<th>Products</tr>' + data.map(u => `<tr><td>${esc(u.email)}<td>${esc(u.shop || '')}
+    $('ulist').innerHTML = '<tr><th>Email<th>Shop<th>Role<th>Active<th>Products<th>Access period</tr>' + data.map(u => `<tr><td>${esc(u.email)}<td>${esc(u.shop || '')}
     <td><select onchange="upU('${u.id}',{role:this.value})"><option ${u.role === 'user' ? 'selected' : ''}>user</option><option ${u.role === 'admin' ? 'selected' : ''}>admin</option></select>
-    <td><input type="checkbox" style="width:auto" ${u.active ? 'checked' : ''} onchange="upU('${u.id}',{active:this.checked})"><td data-id="${u.id}">${Object.keys(PRODUCTS).map(k => `<label style="flex-direction:row;display:inline-flex;gap:2px"><input type="checkbox" class="pc" value="${k}" style="width:auto" ${(u.products || []).includes(k) ? 'checked' : ''} onchange="saveP(this)">${PRODUCTS[k]}</label>`).join(' ')}</tr>`).join('');
+    <td><input type="checkbox" style="width:auto" ${u.active ? 'checked' : ''} onchange="upU('${u.id}',{active:this.checked})"><td data-id="${u.id}">${Object.keys(PRODUCTS).map(k => `<label style="flex-direction:row;display:inline-flex;gap:2px"><input type="checkbox" class="pc" value="${k}" style="width:auto" ${(u.products || []).includes(k) ? 'checked' : ''} onchange="saveP(this)">${PRODUCTS[k]}</label>`).join(' ')}<td>${u.role === 'user' ? `<span>${u.access_until ? esc(new Date(u.access_until).toLocaleString('en-LK',{timeZone:'Asia/Colombo'})) : u.active ? 'No expiry' : 'Pending access'}</span> <button type="button" data-grant="${u.id}">Grant access</button>` : 'Administrator'}</tr>`).join('');
+    for (const grant of $('ulist').querySelectorAll('[data-grant]')) {
+        grant.onclick=()=>nsSuiteSubscriptions.openGrant(grant.dataset.grant,grant.closest('tr').cells[0].textContent);
+    }
 }
 async function upU(id, o) {
-    const { error } = await sb.from('profiles').update(o).eq('id', id);
+    const changes = Object.hasOwn(o, 'active') ? {...o, access_hold: !o.active} : o;
+    const { error } = await sb.from('profiles').update(changes).eq('id', id);
     if (error)
         nsNotify(error.message);
 }
