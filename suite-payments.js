@@ -269,6 +269,8 @@ const nsSuitePayments = (() => {
 
     function attach(container, user, admin) {
         const trigger = button('Plans & payments', () => open(user, admin));
+        trigger.dataset.suitePaymentTrigger = '';
+        trigger.type = 'button';
         container.append(trigger);
         const url = new URL(location.href);
         const marker = url.searchParams.get('billing');
