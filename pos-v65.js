@@ -39,12 +39,24 @@ async function refresh() {
 }
 function add(i){const old=cart.find(x=>x.id&&x.id===i.id);if(old)old.qty++;else cart.push({id:i.id||null,name:i.name,qty:1,price:Number(i.price)});}
 let discount=0,payment='Cash',received='',customer='',warranty='',remark='';
-function billing(body){body.classList.add('pos-grid');const left=node('div'),right=node('div');body.append(left,right);left.className='pos-panel';right.className='pos-panel';left.append(node('h2','Products & services'),button('Return items / find invoice',()=>nsPosTools.findReturn({reload:refresh,currency:cfg.currency||'LKR'})));const [sl,s]=input('Search / barcode');left.append(sl);const cats=node('div');cats.className='pos-cats';let category='';left.append(cats);for(const c of ['',...new Set(items.filter(i=>i.active).map(i=>i.category).filter(Boolean))]){const b=button(c||'All items',()=>{category=c;for(const x of cats.children)x.classList.toggle('on',x===b);filter()});b.classList.toggle('on',!c);cats.append(b)}const tiles=node('div');tiles.className='pos-tiles';const tileHeading=node('h3');left.append(tileHeading,tiles);function filter(){
+function billing(body){body.classList.add('pos-grid');const left=node('div'),right=node('div');body.append(left,right);left.className='pos-panel';right.className='pos-panel';left.append(node('h2','Products & services'),button('Return items / find invoice',()=>nsPosTools.findReturn({reload:refresh,currency:cfg.currency||'LKR'})));const [sl,s]=input('Search / barcode');left.append(sl);const cats=node('div');cats.className='pos-cats';let category='',categoryLabel='';
+left.append(cats);
+const activeItems=items.filter(item=>item.active);
+for(const [label,key] of [['All items',''],...nsPosTools.categoryChoices(activeItems)]) {
+    const control=button(label,()=>{
+        category=key;
+        categoryLabel=key?label:'';
+        for(const other of cats.children) other.classList.toggle('on',other===control);
+        filter();
+    });
+    control.classList.toggle('on',!key);
+    cats.append(control);
+}const tiles=node('div');tiles.className='pos-tiles';const tileHeading=node('h3');left.append(tileHeading,tiles);function filter(){
     const term=s.value.trim().toLowerCase();
-    tileHeading.textContent=term?'Search results':category||'Frequently used';
+    tileHeading.textContent=term?'Search results':categoryLabel||'Frequently used';
     tiles.replaceChildren();
-    const shown=term?items.filter(i=>i.active&&[i.name,i.barcode,i.category].some(x=>String(x||'').toLowerCase().includes(term)))
-        :category?items.filter(i=>i.active&&i.category===category):frequentProducts;
+    const shown=term?activeItems.filter(item=>nsPosTools.matchItem(item,term,''))
+        :category?activeItems.filter(item=>nsPosTools.categoryKey(item.category)===category):frequentProducts;
     for(const i of shown){const b=button('',()=>addToBill(i));b.append(node('span',i.tracked?'▣':'◇'),node('strong',i.name),node('em',(cfg.currency||'LKR')+' '+money(i.price)));if(stock()&&i.tracked)b.append(node('small','Stock '+i.qty));tiles.append(b)}if(!tiles.children.length)tiles.append(node('p','No matching products. Add products in Products & services, or use Custom item / service.'))}s.oninput=filter;s.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){const i=items.find(i=>i.active&&i.barcode&&i.barcode===s.value.trim());if(i){e.preventDefault();addToBill(i);s.select()}}};filter();left.append(button('Custom item / service',async()=>{const name=await nsAsk('Description');if(!name?.trim())return;const p=await nsAsk('Unit price','','number');if(p===null)return;if(!p.trim()||!Number.isFinite(+p)||+p<0)throw Error('Invalid price');addToBill({name:name.trim(),price:+p})}));right.append(node('h2','Current bill'));const list=node('div');right.append(list);const [dl,d]=input('Discount',discount,'number'),[rl,r]=input('Amount received',received,'number'),[cl,c]=input('Customer (optional)',customer);const pay=node('select');for(const x of ['Cash','Card','Bank']){const o=node('option',x);o.value=x;pay.append(o)}pay.value=payment;const total=node('h2'),change=node('p');total.className='pos-total';function calc(){const sum=cart.reduce((a,x)=>a+Math.round(x.qty*x.price*100)/100,0);total.textContent='Total: '+(cfg.currency||'LKR')+' '+money(sum-discount);change.textContent='Balance: '+money(Number(received)-sum+discount)}function addToBill(item){add(item);lines();calc()}function lines(){list.replaceChildren();cart.forEach((x,i)=>{const row=node('div');row.className='pos-line';const [ql,q]=input('Qty',x.qty,'number'),[pl,p]=input('Price',x.price,'number');q.min='.001';q.step='.001';p.min='0';p.step='.01';q.oninput=()=>{x.qty=+q.value;calc()};p.oninput=()=>{x.price=+p.value;calc()};row.append(node('strong',x.name),button('−',()=>{x.qty=Math.max(.001,x.qty-1);q.value=x.qty;calc()}),ql,button('+',()=>{x.qty++;q.value=x.qty;calc()}),pl,button('Remove',()=>{cart.splice(i,1);lines();calc()}));list.append(row)})}lines();d.oninput=()=>{discount=+d.value;calc()};r.oninput=()=>{received=r.value;calc()};c.oninput=()=>customer=c.value;pay.onchange=()=>payment=pay.value;pay.setAttribute('aria-label','Payment method');const optional=node('details');optional.open=Boolean(warranty||remark);
 optional.append(node('summary','Warranty & remarks (optional)'));
 for(const [label,value,set] of [['Warranty terms',warranty,value=>{warranty=value;}],['Bill remarks',remark,value=>{remark=value;}]]) {
@@ -52,22 +64,95 @@ for(const [label,value,set] of [['Warranty terms',warranty,value=>{warranty=valu
     area.oninput=()=>set(area.value);optional.append(nsPosTools.field(label,area));
 }
 right.append(dl,cl,pay,rl,optional,total,change,button('Exact payment',()=>{received=money(cart.reduce((a,x)=>a+Math.round(x.qty*x.price*100)/100,0)-discount);r.value=received;calc()}),button('Complete sale & print',async()=>{if(busy)return;busy=true;try{const result=await query(sb.rpc('pos_checkout_with_details',{p_id:saleId,p_lines:cart,p_discount:discount,p_payment:payment,p_received:Number(received),p_customer:customer,p_warranty:warranty,p_remark:remark}));cart=[];discount=0;received='';customer='';warranty='';remark='';saleId=crypto.randomUUID();print(result);await refresh();show('billing')}finally{busy=false}}));calc()}
+let catalogFilter={category:'',search:''};
 function catalog(body) {
+    const tools=nsPosTools;
     const actions=node('div');
     actions.className='pos-action-group';
     actions.append(button('Add product / service',()=>editItem(null)),button('Price labels',()=>show('labels')));
-    body.append(node('h2','Products & services'),actions);
-    for(const item of items) {
-        const row=node('div');
-        row.className='pos-line';
-        const label=button('Price label',()=>show('labels',{initial:item}));
-        label.setAttribute('aria-label','Price label for '+item.name);
-        row.append(node('span',item.name+' | '+money(item.price)+(item.active?'':' | inactive')),
-            button('Edit',()=>editItem(item)),label);
-        body.append(row);
+    const categories=tools.select(tools.categoryChoices(items,{all:true,uncategorized:true}));
+    categories.value=catalogFilter.category;
+    if(categories.selectedIndex<0) categories.value='';
+    const search=node('input');
+    search.type='search';search.placeholder='Name, barcode or category';search.value=catalogFilter.search;
+    const filters=node('div');
+    filters.className='pos-filters';
+    filters.append(tools.field('Category',categories),tools.field('Search products and services',search));
+    const listing=tools.pagedTable(
+        ['Product or service','Category','Barcode','Selling price','Status',''],
+        item=>{
+            const label=button('Price label',()=>show('labels',{initial:item}));
+            label.setAttribute('aria-label','Price label for '+item.name);
+            const edit=button('Edit',()=>editItem(item));
+            edit.disabled=Boolean(item.tracked)&&!stock();
+            if(edit.disabled) edit.title='Stock access is required to edit this product';
+            const rowActions=node('div');
+            rowActions.className='pos-action-group';
+            rowActions.append(edit,label);
+            return [item.name,String(item.category??'').trim()||'Uncategorized',item.barcode||'—',
+                (cfg.currency||'LKR')+' '+money(item.price),item.active?'Active':'Inactive',rowActions];
+        },'No products or services match these filters.'
+    );
+    function update() {
+        catalogFilter={category:categories.value,search:search.value};
+        const term=search.value.trim().toLowerCase();
+        listing.set(items.filter(item=>tools.matchItem(item,term,categories.value)));
     }
+    categories.onchange=search.oninput=update;
+    body.append(node('h2','Products & services'),actions,filters,listing.root);
+    update();
 }
-function editItem(i){const d=node('dialog');d.className='pos-dialog';const form=node('form');form.method='dialog';const controls={};for(const [k,v] of Object.entries({name:'Name',barcode:'Barcode',category:'Category',price:'Selling price'})){const [l,x]=input(v,i?.[k]??'',k==='price'?'number':'text');controls[k]=x;form.append(l)}const [costLabel,cost]=input('Unit cost (blank = unknown)',i?.unit_cost??'','number');cost.min='0';cost.step='.01';form.append(costLabel);const [tl,t]=input('Track stock','','checkbox');t.checked=!!i?.tracked;tl.hidden=!stock();const [al,a]=input('Active','','checkbox');a.checked=i?.active??true;form.append(tl,al,button('Save',async()=>{await query(sb.rpc('pos_save_item_v61',{p_id:i?.id||null,p_name:controls.name.value,p_barcode:controls.barcode.value,p_category:controls.category.value,p_price:Number(controls.price.value),p_tracked:stock()&&t.checked,p_active:a.checked,p_cost:cost.value===''?null:Number(cost.value)}));d.close();await refresh();show('items')}),button('Cancel',()=>d.close()));for(const b of form.querySelectorAll('button'))b.type='button';d.append(form);document.body.append(d);d.onclose=()=>d.remove();d.showModal()}
+
+function editItem(item) {
+    const tools=nsPosTools;
+    const [nameLabel,name]=input('Name',item?.name??'');
+    name.required=true;
+    const [barcodeLabel,barcode]=input('Barcode',item?.barcode??'');
+    const [priceLabel,price]=input('Selling price',item?.price??'','number');
+    price.min='0';price.step='.01';price.required=true;
+    const [costLabel,cost]=input('Unit cost (blank = unknown)',item?.unit_cost??'','number');
+    cost.min='0';cost.step='.01';
+    const choices=tools.categoryChoices(items,{uncategorized:true});
+    const category=tools.select([...choices,['+ Create a category','new']]);
+    category.value=tools.categoryKey(item?.category);
+    const [newCategoryLabel,newCategory]=input('New category name');
+    function toggleCategory() {
+        const creating=category.value==='new';
+        newCategoryLabel.hidden=!creating;
+        newCategory.disabled=!creating;
+        newCategory.required=creating;
+    }
+    category.onchange=()=>{toggleCategory();if(!newCategory.disabled)newCategory.focus();};
+    toggleCategory();
+    const [trackLabel,tracked]=input('Track stock','','checkbox');
+    tracked.checked=Boolean(item?.tracked);
+    trackLabel.hidden=!stock();
+    const [activeLabel,active]=input('Active','','checkbox');
+    active.checked=item?.active??true;
+    const {dialog,content}=tools.formDialog(item?'Edit product or service':'Add product or service',async()=>{
+        const cleanName=name.value.trim();
+        const typed=newCategory.value.trim();
+        if(!cleanName)throw Error('Enter a product or service name.');
+        if(category.value==='new'&&!typed)throw Error('Enter a name for the new category.');
+        const categoryId=category.value==='new'?tools.categoryKey(typed):category.value;
+        const savedCategory=categoryId===tools.categoryKey('')?'':choices.find(([,key])=>key===categoryId)?.[0]||typed;
+        await query(sb.rpc('pos_save_item_v61',{
+            p_id:item?.id||null,p_name:cleanName,p_barcode:barcode.value.trim(),p_category:savedCategory,
+            p_price:price.valueAsNumber,p_tracked:stock()&&tracked.checked,p_active:active.checked,
+            p_cost:cost.value===''?null:cost.valueAsNumber
+        }));
+        try {
+            await refresh();
+            catalogFilter={category:categoryId,search:''};
+            if(current==='items')show('items');
+        } catch(error) {
+            nsNotify('Item saved. Refresh POS to load the latest catalog.');
+        }
+    });
+    content.append(nameLabel,barcodeLabel,tools.field('Category',category),newCategoryLabel,priceLabel,costLabel,trackLabel,activeLabel);
+    document.body.append(dialog);
+    dialog.showModal();
+}
 function inventory(body) {
     return nsPosTools.inventory(body,{
         items,shop:cfg.name||me.shop,currency:cfg.currency||'LKR',
@@ -76,7 +161,7 @@ function inventory(body) {
     });
 }
 function reports(body,dashboard) {
-    return nsPosReports.render(body,{dashboard,currency:cfg.currency||'LKR',reprint:print,reloadStock:refresh,items});
+    return nsPosReports.render(body,{dashboard,currency:cfg.currency||'LKR',reprint:print,reloadStock:refresh,loadItems:loadCatalog,items,stockEnabled:stock()});
 }
 async function receiptLogo(f){if(!f||!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>10000000)throw Error('Choose PNG, JPEG or WebP under 10 MB');const u=URL.createObjectURL(f);try{const im=new Image();im.src=u;await im.decode();const c=document.createElement('canvas'),scale=Math.min(1,384/Math.max(im.width,im.height));c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/png')}finally{URL.revokeObjectURL(u)}}
 const templates=['modern','corporate','minimal'];
