@@ -1,0 +1,13 @@
+.ns-label-layout{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(19rem,1fr);gap:.85rem;align-items:start}
+.ns-label-settings{grid-column:1/-1}
+.ns-label-layout h3{margin:.15rem 0 .6rem}
+.ns-label-layout .pos-filters{padding:0;margin:.35rem 0}
+.ns-label-layout .ns-label-results,.ns-label-layout .ns-label-status{font-size:.85rem;margin:.55rem 0}
+.ns-label-preview-grid{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;padding:10px;background:#eef2fa;border:1px solid #dce5f2;border-radius:8px}
+.ns-label-preview-grid .ns-print-label{box-shadow:0 1px 3px rgb(20 42 78 / 15%);border-radius:2px}
+.ns-label-preview-grid > p{color:#3a4b68}
+.ns-label-products .pos-data-table{min-width:33rem}
+.ns-label-products input[type=number]{min-width:4.25rem}
+.ns-label-products input[type=checkbox]{width:1.1rem;height:1.1rem}
+.ns-label-products button[hidden]{display:none!important}
+@media(max-width:920px){.ns-label-layout{grid-template-columns:minmax(0,1fr)}}

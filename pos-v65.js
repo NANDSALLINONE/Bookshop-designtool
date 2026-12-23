@@ -5,10 +5,20 @@ let frequentProducts=[];const money=n=>Number(n).toFixed(2), stock=()=>access.po
 const root=node('section');root.id='v-pos';root.className='hide';el('v-des').before(root);const home=node('section');home.id='v-home';home.className='hide';root.before(home);
 const fields={name:'Business name',address:'Address',phone:'Telephone',prefix:'Invoice prefix',title:'Receipt title',footer:'Footer message',currency:'Currency',paper:'Paper size'};
 function input(label,value='',type='text'){const l=node('label',label),i=node('input');i.type=type;i.value=value;l.append(i);return [l,i]}
-function show(t){current=t;root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of [['dashboard','◫ Dashboard'],['billing','▣ Billing'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['reports','▥ Reports'],['settings','⚙ Settings']]){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');bar.append(b)};root.append(bar);const body=node('div');body.className='pos-body';root.append(body);if(t==='billing')billing(body);if(t==='items')catalog(body);if(t==='stock')inventory(body);if(t==='reports'||t==='dashboard')reports(body,t==='dashboard').catch(e=>body.append(node('p',e.message)));if(t==='settings'){body.classList.add('pos-settings');settings(body)}}
+function show(t,labelOptions){current=t;root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of [['dashboard','◫ Dashboard'],['billing','▣ Billing'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['reports','▥ Reports'],['settings','⚙ Settings']]){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');bar.append(b)};root.append(bar);const body=node('div');body.className='pos-body';root.append(body);if(t==='billing')billing(body);if(t==='items')catalog(body);if(t==='stock')inventory(body);if(t==='labels')nsPosLabels.render(body,{
+    items,currency:cfg.currency||'LKR',allowStock:stock(),...labelOptions
+});if(t==='reports'||t==='dashboard')reports(body,t==='dashboard').catch(e=>body.append(node('p',e.message)));if(t==='settings'){body.classList.add('pos-settings');settings(body)}}
+async function loadCatalog() {
+    const catalog=[];
+    for(let offset=0;;offset+=500) {
+        const rows=await query(sb.from('pos_items').select('*').order('name').order('id').range(offset,offset+499));
+        catalog.push(...rows);
+        if(rows.length<500) return catalog;
+    }
+}
 async function refresh() {
     const [catalog,settings,recent]=await Promise.all([
-        query(sb.from('pos_items').select('*').order('name')),
+        loadCatalog(),
         query(sb.from('pos_settings').select('config').maybeSingle()),
         sb.from('pos_sales').select('lines').order('created_at',{ascending:false}).limit(500)
     ]);
@@ -42,11 +52,26 @@ for(const [label,value,set] of [['Warranty terms',warranty,value=>{warranty=valu
     area.oninput=()=>set(area.value);optional.append(nsPosTools.field(label,area));
 }
 right.append(dl,cl,pay,rl,optional,total,change,button('Exact payment',()=>{received=money(cart.reduce((a,x)=>a+Math.round(x.qty*x.price*100)/100,0)-discount);r.value=received;calc()}),button('Complete sale & print',async()=>{if(busy)return;busy=true;try{const result=await query(sb.rpc('pos_checkout_with_details',{p_id:saleId,p_lines:cart,p_discount:discount,p_payment:payment,p_received:Number(received),p_customer:customer,p_warranty:warranty,p_remark:remark}));cart=[];discount=0;received='';customer='';warranty='';remark='';saleId=crypto.randomUUID();print(result);await refresh();show('billing')}finally{busy=false}}));calc()}
-function catalog(body){body.append(node('h2','Products & services'),button('Add product / service',()=>editItem(null)));for(const i of items){const r=node('div');r.className='pos-line';r.append(node('span',i.name+' | '+money(i.price)+(i.active?'':' | inactive')),button('Edit',()=>editItem(i)));body.append(r)}}
+function catalog(body) {
+    const actions=node('div');
+    actions.className='pos-action-group';
+    actions.append(button('Add product / service',()=>editItem(null)),button('Price labels',()=>show('labels')));
+    body.append(node('h2','Products & services'),actions);
+    for(const item of items) {
+        const row=node('div');
+        row.className='pos-line';
+        const label=button('Price label',()=>show('labels',{initial:item}));
+        label.setAttribute('aria-label','Price label for '+item.name);
+        row.append(node('span',item.name+' | '+money(item.price)+(item.active?'':' | inactive')),
+            button('Edit',()=>editItem(item)),label);
+        body.append(row);
+    }
+}
 function editItem(i){const d=node('dialog');d.className='pos-dialog';const form=node('form');form.method='dialog';const controls={};for(const [k,v] of Object.entries({name:'Name',barcode:'Barcode',category:'Category',price:'Selling price'})){const [l,x]=input(v,i?.[k]??'',k==='price'?'number':'text');controls[k]=x;form.append(l)}const [costLabel,cost]=input('Unit cost (blank = unknown)',i?.unit_cost??'','number');cost.min='0';cost.step='.01';form.append(costLabel);const [tl,t]=input('Track stock','','checkbox');t.checked=!!i?.tracked;tl.hidden=!stock();const [al,a]=input('Active','','checkbox');a.checked=i?.active??true;form.append(tl,al,button('Save',async()=>{await query(sb.rpc('pos_save_item_v61',{p_id:i?.id||null,p_name:controls.name.value,p_barcode:controls.barcode.value,p_category:controls.category.value,p_price:Number(controls.price.value),p_tracked:stock()&&t.checked,p_active:a.checked,p_cost:cost.value===''?null:Number(cost.value)}));d.close();await refresh();show('items')}),button('Cancel',()=>d.close()));for(const b of form.querySelectorAll('button'))b.type='button';d.append(form);document.body.append(d);d.onclose=()=>d.remove();d.showModal()}
 function inventory(body) {
     return nsPosTools.inventory(body,{
         items,shop:cfg.name||me.shop,currency:cfg.currency||'LKR',
+        labels:item=>show('labels',{stockOnly:true,initial:item}),
         reload:async()=>{await refresh();if(current==='stock'&&body.isConnected)show('stock');}
     });
 }

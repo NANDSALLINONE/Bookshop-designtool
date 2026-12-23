@@ -101,7 +101,7 @@ window.nsPosTools = (() => {
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         return {dialog,content,submit};
     }
-    async function inventory(body,{items,reload,shop,currency}) {
+    async function inventory(body,{items,reload,shop,currency,labels}) {
         const tracked=items.filter(item=>item.tracked);
         const title=element('h2','Inventory');
         const actions=element('div',undefined,'pos-action-group');
@@ -130,13 +130,15 @@ window.nsPosTools = (() => {
                     if(!change)return;
                     errorIf(await sb.rpc('pos_adjust',{p_item:item.id,p_delta:change.delta,p_reason:change.reason}));
                     await reload();
-                })
+                }),
+                action('Price label',()=>labels(item))
             ]);
-            list.replaceChildren(shown.length?table(['Product and quantity','Barcode','Category','Status',''],stockRows)
+            list.replaceChildren(shown.length?table(['Product and quantity','Barcode','Category','Status','',''],stockRows)
                 :element('p','No tracked items match the filter.'));
         }
         search.oninput=status.onchange=render;
         actions.append(
+            action('Price labels',()=>labels()),
             action('Stock movement history',async()=>{
                 history.textContent='Loading recent stock movements…';
                 try {
