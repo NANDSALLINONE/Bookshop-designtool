@@ -91,6 +91,13 @@ init=function() {
    if(me.role==='admin')access={design:true,pos:'stock'};
    const nav=el('nav');
    studioViews=[...nav.querySelectorAll('button[id^="t-"]')].map(b=>b.id.slice(2)).filter(t=>!['usr','fnt'].includes(t));
+   if(access.design){
+    const dictionary=button('Dictionary',()=>nsSuiteDictionary.open());
+    dictionary.id='t-dictionary';
+    dictionary.type='button';
+    dictionary.setAttribute('aria-haspopup','dialog');
+    el('suite-account').before(dictionary);
+   }
    const design=()=>tab(studioView||studioViews[0]||'cv');
    const modules=[['home','Home',()=>tab('home')],...(access.design?[['design','Design Studio',design]]:[]),...(access.pos!=='none'?[['pos','Point of Sale',()=>tab('pos')]]:[])];
    for(const [key,label,fn] of modules.reverse()) {
