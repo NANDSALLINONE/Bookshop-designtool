@@ -37,3 +37,14 @@
     }
 }
 @media print { .ns-payments {display: none !important} }
+
+.ns-lankaqr [data-order],.ns-lankaqr [data-config] form {display:grid;gap:10px;margin-block:10px}
+.ns-lankaqr figure {display:grid;justify-items:center;gap:6px;margin:0}
+.ns-lankaqr figure img {width:min(100%,340px);height:auto;object-fit:contain;background:white}
+.ns-lankaqr figure figcaption {font-weight:650;text-align:center;overflow-wrap:anywhere}
+.ns-lankaqr .ns-qr-checkbox {display:flex;flex-direction:row;align-items:center;gap:8px}
+.ns-lankaqr .ns-qr-checkbox input {width:auto}
+.ns-lankaqr .ns-qr-review {display:flex;flex-wrap:wrap;gap:6px}
+.ns-lankaqr li.ns-payment-entry {flex-wrap:wrap}
+.ns-lankaqr .ns-payment-state[data-status="verified"] {background:#dcfce7;color:#14532d}
+.ns-lankaqr .ns-payment-state[data-status="rejected"] {background:#fee2e2;color:#991b1b}

@@ -129,7 +129,9 @@ const nsSuitePayments = (() => {
         pay.disabled = true;
         const chargeSummary = element('p', '', 'ns-payment-summary');
         const actions = element('div', '', 'ns-payment-actions');
-        actions.append(chargeSummary, pay);
+        actions.append(chargeSummary, button('Pay with LankaQR',()=>{
+            nsSuiteLankaQR.open({user,admin,plans,selectedPlan:selected().id});
+        }), pay);
         const checkoutStatus = element('p', '', 'ns-payment-message');
         checkoutStatus.setAttribute('role', 'status');
         checkout.append(billing, actions, checkoutStatus);
@@ -259,7 +261,7 @@ const nsSuitePayments = (() => {
                 modeInfo.textContent = mode === 'sandbox' ? 'Sandbox checkout. No money will be charged.' :
                     'PayHere handles the payment. N&S activates your selected plan after payment is confirmed.';
             } else {
-                modeInfo.textContent = 'Online checkout is not available yet.';
+                modeInfo.textContent = 'PayHere checkout is not available yet.';
             }
         }).catch(error => { if (dialog.open) modeInfo.textContent = error.message; });
         refreshPayments();
