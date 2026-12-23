@@ -51,7 +51,7 @@ function inventory(body) {
     });
 }
 function reports(body,dashboard) {
-    return nsPosReports.render(body,{dashboard,currency:cfg.currency||'LKR',reprint:print,reloadStock:refresh});
+    return nsPosReports.render(body,{dashboard,currency:cfg.currency||'LKR',reprint:print,reloadStock:refresh,items});
 }
 async function receiptLogo(f){if(!f||!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>10000000)throw Error('Choose PNG, JPEG or WebP under 10 MB');const u=URL.createObjectURL(f);try{const im=new Image();im.src=u;await im.decode();const c=document.createElement('canvas'),scale=Math.min(1,384/Math.max(im.width,im.height));c.width=Math.max(1,Math.round(im.width*scale));c.height=Math.max(1,Math.round(im.height*scale));c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/png')}finally{URL.revokeObjectURL(u)}}
 const templates=['modern','corporate','minimal'];
