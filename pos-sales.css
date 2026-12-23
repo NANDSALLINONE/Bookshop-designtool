@@ -1,10 +1,44 @@
-.pos-comparison-group{margin:.85rem 0}
-.pos-comparison-group > strong{display:block;font-size:.85rem;overflow-wrap:anywhere}
-.pos-comparison .pos-chart-row{grid-template-columns:4.25rem minmax(2rem,1fr) minmax(3.5rem,auto)}
-.pos-comparison .pos-track > .pos-chart-sales,.pos-chart-legend .sales-key::before{background:#4e65d5}
-.pos-comparison .pos-track > .pos-chart-cost,.pos-chart-legend .cost-key::before{background:#087f68}
-.pos-comparison .pos-track > .pos-chart-negative{background:#ac395c}
-.pos-chart-legend{display:flex;gap:.85rem;flex-wrap:wrap;font-size:.82rem}
-.pos-chart-legend span::before{content:'';display:inline-block;width:.65rem;height:.65rem;margin-right:.3rem;border-radius:2px}
 #v-pos details textarea{width:100%;margin:.25rem 0 .55rem}
 .ns-pos-dialog .pos-table-scroll input[type=number]{min-width:5.5rem}
+
+.pos-overview-header,.pos-reports-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem 1.5rem}
+.pos-overview-header h1,.pos-reports-header h1{margin:.5rem 0;font-size:clamp(1.45rem,2.5vw,2rem)}
+.pos-overview-header .pos-filters,.pos-reports-header .pos-filters{margin:.25rem 0 .7rem;padding:0}
+.pos-overview{display:grid;gap:1rem;color:#182944}
+.pos-overview-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.85rem}
+.pos-overview-panel,.pos-overview-card{background:#fff;border:1px solid #dbe5f2;border-radius:12px;box-shadow:0 2px 6px rgb(38 62 105 / 8%);min-width:0}
+.pos-overview-card{display:flex;justify-content:space-between;align-items:flex-end;gap:.5rem;padding:1rem}
+.pos-overview-card h3,.pos-overview-panel h3{margin:0}
+.pos-overview-card h3{font-size:.82rem;font-weight:600;color:#526282}
+.pos-overview-card strong{display:block;margin-top:.4rem;font-size:clamp(.95rem,1.8vw,1.4rem);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pos-sparkbars{flex:0 1 30%;min-width:1.35rem;min-height:1.55rem;height:2.15rem;display:flex;align-items:flex-end;gap:2px}
+.pos-sparkbars span{flex:1;background:var(--series,#3158c9);border-radius:2px 2px 0 0;opacity:.84}
+.pos-sparkbars .loss{background:#a53365}
+.pos-overview-panel{padding:1rem 1.2rem}
+.pos-overview-chart-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.35rem 1rem}
+.pos-chart-legend{display:flex;gap:.85rem;flex-wrap:wrap;font-size:.82rem;margin:.3rem 0}
+.pos-chart-legend span::before{content:'';display:inline-block;width:.65rem;height:.65rem;margin-right:.3rem;border-radius:2px}
+.pos-chart-legend .sales-key::before{background:#3158c9}
+.pos-chart-legend .cost-key::before{background:#098576}
+.pos-trend-canvas{display:block;width:100%;height:clamp(13rem,28vh,21rem);margin:.55rem 0 0}
+.pos-trend-canvas:focus-visible{outline:2px solid #3158c9;outline-offset:2px;border-radius:4px}
+.pos-trend-detail,.pos-overview-note,.pos-overview-empty{margin:.35rem 0 0;font-size:.85rem;color:#526282}
+.pos-overview-shares{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem}
+.pos-share-layout{display:grid;grid-template-columns:minmax(6rem,.8fr) minmax(0,1.2fr);align-items:center;gap:1rem;margin-top:1rem}
+.pos-share-ring{aspect-ratio:1;width:min(100%,10rem);margin:auto;display:grid;place-items:center;border-radius:50%}
+.pos-share-ring span{display:grid;place-content:center;text-align:center;box-sizing:border-box;width:65%;height:65%;border-radius:50%;background:#fff;font-size:clamp(.65rem,1vw,.95rem);font-weight:700;color:#182944}
+.pos-share-legend{list-style:none;margin:0;padding:0;display:grid;gap:.45rem;font-size:.83rem}
+.pos-share-legend li{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.pos-share-legend li span{min-width:0;overflow-wrap:anywhere}
+.pos-share-legend li span::before{content:'';display:inline-block;width:.6rem;height:.6rem;margin-right:.35rem;border-radius:50%;background:var(--series)}
+.pos-share-legend li strong{white-space:nowrap}
+.pos-report-output:not(.pos-overview){display:grid;gap:.9rem}
+.pos-cost-lookup .pos-filters{padding:0;margin:.75rem 0 .45rem}
+.pos-cost-lookup input[type=search]{min-width:min(17rem,65vw)}
+.pos-cost-status{font-size:.85rem}
+.pos-cost-lookup button[hidden]{display:none!important}
+.pos-cost-lookup .pos-data-table{min-width:39rem}
+
+@media(max-width:1050px){.pos-overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.pos-overview-shares{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.pos-overview-card{padding:.75rem}.pos-overview-panel{padding:.85rem}.pos-share-layout{gap:.55rem}}
