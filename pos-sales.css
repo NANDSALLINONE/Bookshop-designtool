@@ -42,3 +42,15 @@
 @media(max-width:1050px){.pos-overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.pos-overview-shares{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:420px){.pos-overview-card{padding:.75rem}.pos-overview-panel{padding:.85rem}.pos-share-layout{gap:.55rem}}
+
+.pos-report-parameters [hidden],.pos-paging [hidden],.ns-pos-dialog [hidden]{display:none!important}
+.pos-report-parameters{align-items:flex-end;margin:.6rem 0}
+.pos-report-dates{display:flex;align-items:flex-end;flex-wrap:wrap;gap:.55rem}
+.pos-date-presets{margin:0;height:auto}
+.pos-report-status{margin:.7rem 0}
+.pos-report-result-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:.55rem 1rem}
+.pos-report-result-header h3,.pos-report-generator h3{margin:.1rem 0}
+.pos-report-result-header p,.pos-report-note{margin:.4rem 0 .8rem}
+.pos-paging{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:.5rem}
+.pos-paging p{margin:.65rem auto .65rem 0;font-size:.88rem}
+.pos-data-table td .pos-action-group{margin:0}

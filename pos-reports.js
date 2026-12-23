@@ -1,7 +1,8 @@
 'use strict';
 
 window.nsPosReports = (() => {
-    const {element,action,field,table,errorIf,printDocument,csvFile,returnSale,printReturn}=window.nsPosTools;
+    const {element,action,field,select,categoryChoices,matchItem,pagedTable,table,errorIf,
+        printDocument,csvFile,returnSale,printReturn}=window.nsPosTools;
     const timezone='Asia/Colombo';
     const calendar=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});
     const clock=new Intl.DateTimeFormat('en-LK',{timeZone:timezone,dateStyle:'medium',timeStyle:'short'});
@@ -110,187 +111,306 @@ window.nsPosReports = (() => {
         return {label:'Monthly',rows:[...months]};
     }
 
-    const costHeaders=['Product or service','Barcode','Current unit cost','Recorded net cost','Net quantity','Lines without cost'];
-    function costLookup(catalog,products,currency,query,dateRange) {
-        const panel=element('section',undefined,'pos-panel pos-cost-lookup');
-        const heading=element('h3','Product and service costs');
-        const search=element('input');search.type='search';search.value=query;
-        search.placeholder='Name, barcode or category';
-        const controls=element('div',undefined,'pos-filters');
-        controls.append(field('Find a product or service',search));
-        const output=element('div',undefined,'pos-table-scroll');
-        const status=element('p',undefined,'pos-cost-status');
-        status.setAttribute('role','status');
-        const more=action('Show more',()=>{limit+=25;update();});
-        const rollups=new Map(products.filter(p=>p.itemId).map(p=>[p.itemId,p]));
-        const catalogIds=new Set(catalog.map(item=>String(item.id)));
-        const records=[
-            ...catalog.map(item=>({name:item.name,barcode:item.barcode,category:item.category,
-                active:item.active,cost:item.unit_cost,recorded:rollups.get(String(item.id))})),
-            ...products.filter(p=>!catalogIds.has(p.itemId)).map(p=>({name:p.name,recorded:p}))
-        ].sort((a,b)=>a.name.localeCompare(b.name));
-        let limit=25;
-        function matching() {
-            const term=search.value.trim().toLocaleLowerCase();
-            return records.filter(record=>[record.name,record.barcode,record.category].some(
-                value=>String(value||'').toLocaleLowerCase().includes(term)));
-        }
-        function rows(records) {
-            return records.map(({name,barcode,active,cost,recorded})=>[
-                name+(active===false?' (inactive)':''),barcode||'—',
-                cost==null?'—':money(cost),recorded?.known?money(recorded.cost)+(recorded.unknown?' (partial)':''):'—',
-                recorded?recorded.qty:'—',recorded?recorded.unknown:'—'
-            ]);
-        }
-        function update() {
-            const found=matching();
-            output.replaceChildren();
-            if(found.length) output.append(table(costHeaders,rows(found.slice(0,limit))));
-            status.textContent=found.length?(Math.min(found.length,limit)+' of '+found.length+' results'):'No matching products or services.';
-            more.hidden=found.length<=limit;
-        }
-        search.addEventListener('input',()=>{limit=25;update();});
-        const costCsv=action('Export cost results CSV',()=>{
-            csvFile('product-costs-'+stamp()+'.csv',[
-                ['Period',dateRange,'Currency',currency],
-                costHeaders,...rows(matching())
-            ]);
-        });
-        controls.append(costCsv);
-        panel.append(heading,element('p',
-            'Current unit cost comes from the catalog. Recorded net cost uses the unit costs saved on sales and returns in the selected dates. Currency: '+currency+'.'),
-            controls,status,output,more);
-        update();
-        return {panel,search};
-    }
-
-    function section(title,headers,rows,chart) {
-        const panel=element('section',undefined,'pos-panel');
-        panel.append(element('h3',title));
-        if(chart&&rows.length)panel.append(chart);
-        if(rows.length) {
-            const wrap=element('div',undefined,'pos-table-scroll');
-            wrap.append(table(headers,rows));
-            panel.append(wrap);
-        } else panel.append(element('p','No activity in this period.'));
-        return panel;
-    }
-
-    async function render(body,{dashboard,currency,reprint,reloadStock,items}) {
-        const today=new Date();
+    function dateFields(filters,change,daysBack=0) {
         const from=element('input');from.type='date';
-        const to=element('input');to.type='date';to.value=localDate(today);
-        if(dashboard) today.setUTCDate(today.getUTCDate()-6);
-        from.value=localDate(today);
+        const to=element('input');to.type='date';
+        const presets=element('div',undefined,'pos-action-group pos-date-presets');
+        const container=element('div',undefined,'pos-report-dates');
+        function set(days) {
+            const today=new Date();
+            to.value=localDate(today);
+            today.setUTCDate(today.getUTCDate()-Math.abs(days));
+            from.value=localDate(today);
+            if(days<0) to.value=from.value;
+        }
+        set(daysBack);
+        for(const [label,days] of [['Today',0],['Yesterday',-1],['Last 7 days',6],['Last 30 days',29]]) {
+            presets.append(action(label,()=>{set(days);return change();}));
+        }
+        container.append(field('From (Sri Lanka time)',from),field('To (Sri Lanka time)',to),presets);
+        filters.append(container);
+        function read() {
+            const first=from.value,last=to.value;
+            const start=new Date(first+'T00:00:00+05:30'),end=new Date(last+'T00:00:00+05:30');
+            if(!Number.isFinite(+start)||!Number.isFinite(+end)||start>end) throw Error('Select a valid date range.');
+            end.setUTCDate(end.getUTCDate()+1);
+            return {first,last,start:start.toISOString(),end:end.toISOString(),caption:first===last?first:first+' to '+last};
+        }
+        return {container,read};
+    }
+
+    async function pages(fetch,live) {
+        const rows=[];
+        for(let offset=0;live();offset+=500) {
+            const page=errorIf(await fetch(offset));
+            rows.push(...page);
+            if(page.length<500)break;
+        }
+        return rows;
+    }
+
+    function transactions(date,{sales,returns,payment},live) {
+        return Promise.all([
+            sales?pages(offset=>{
+                let query=sb.from('pos_sales').select('*')
+                    .gte('created_at',date.start).lt('created_at',date.end);
+                if(payment) query=query.eq('payment',payment);
+                return query.order('created_at',{ascending:false}).order('id').range(offset,offset+499);
+            },live):[],
+            returns?pages(offset=>sb.rpc('pos_return_history',{
+                p_start:date.start,p_end:date.end,p_offset:offset
+            }),live).then(rows=>payment?rows.filter(row=>row.payment===payment):rows):[]
+        ]);
+    }
+
+    async function dashboardView(body,{currency,items}) {
         const filters=element('div',undefined,'pos-filters');
-        const output=element('div',undefined,'pos-report-output');
+        const header=element('header',undefined,'pos-overview-header');
         const status=element('p');status.setAttribute('role','status');
-        const header=element('header',undefined,dashboard?'pos-overview-header':'pos-reports-header');
-        header.append(element('h1',dashboard?'Sales dashboard':'Sales reports'),filters);
+        const output=element('div',undefined,'pos-report-output');
+        header.append(element('h1','Sales dashboard'),filters);
         body.append(header,status,output);
-        filters.append(field('From (Sri Lanka time)',from),field('To (Sri Lanka time)',to));
-        let sequence=0,disposeChart,costSearch;
+        const dates=dateFields(filters,load,6);
+        filters.append(action('Apply dates',load));
+        let sequence=0,disposeChart;
         async function load() {
             const ticket=++sequence;
-            const previousSearch=costSearch?.value||'';
+            const live=()=>ticket===sequence&&body.isConnected;
             disposeChart?.();
             output.replaceChildren();
-            const startDate=from.value,endDate=to.value;
-            const start=new Date(startDate+'T00:00:00+05:30'),end=new Date(endDate+'T00:00:00+05:30');
-            if(!Number.isFinite(+start)||!Number.isFinite(+end)||start>end) {
-                status.textContent='Select a valid date range.';
-                return;
-            }
-            const dateRange=startDate===endDate?startDate:startDate+' to '+endDate;
-            end.setUTCDate(end.getUTCDate()+1);
-            status.textContent='Loading sales and returns…';
             try {
-                const sales=[],returns=[];
-                let salesDone=false,returnsDone=false;
-                for(let offset=0;!salesDone||!returnsDone;offset+=500) {
-                    const [salePage,returnPage]=await Promise.all([
-                        salesDone?[]:sb.from('pos_sales').select('*')
-                            .gte('created_at',start.toISOString()).lt('created_at',end.toISOString())
-                            .order('created_at',{ascending:false}).order('id').range(offset,offset+499).then(errorIf),
-                        returnsDone?[]:sb.rpc('pos_return_history',{
-                            p_start:start.toISOString(),p_end:end.toISOString(),p_offset:offset
-                        }).then(errorIf)
-                    ]);
-                    if(ticket!==sequence||!body.isConnected)return;
-                    sales.push(...salePage);
-                    returns.push(...returnPage);
-                    salesDone=salePage.length<500;
-                    returnsDone=returnPage.length<500;
-                }
+                const date=dates.read();
+                status.textContent='Loading sales and returns…';
+                const [sales,returns]=await transactions(date,{sales:true,returns:true},live);
+                if(!live())return;
                 const result=summarize(sales,returns,items);
-                const totals=result.total;
+                const time=trendSeries(result,date.first,date.last);
+                disposeChart=nsPosDashboard.render(output,result,time.rows,time.label,currency);
                 status.textContent='';
-                if(dashboard) {
-                    const time=trendSeries(result,startDate,endDate);
-                    disposeChart=nsPosDashboard.render(output,result,time.rows,time.label,currency);
-                    return;
-                }
-                const margin=totals.knownRevenue-totals.cost;
-                const lookup=costLookup(items,result.products,currency,previousSearch,dateRange);
-                costSearch=lookup.search;
-                const actions=element('div',undefined,'pos-action-group');
-                const dailyHeaders=['Date','Net sales','Recorded cost','Known-cost gross profit','Bills','Refunds'];
-                const productHeaders=['Product or service','Net quantity','Net sales','Recorded cost','Known-cost gross profit','Lines without cost'];
-                const dayRows=result.daily.map(([date,d])=>[date,money(d.sales),money(d.cost),money(d.knownRevenue-d.cost),d.bills,money(d.refunds)]);
-                const productRows=result.products.map(p=>[p.name,p.qty,money(p.sales),money(p.cost),money(p.knownRevenue-p.cost),p.unknown]);
-                const paymentRows=result.payments.map(([name,value])=>[name,money(value)]);
-                const salesRows=sales.map(sale=>[sale.number,clock.format(new Date(sale.created_at)),money(sale.total),sale.payment]);
-                const returnRows=returns.map(receipt=>[receipt.number,clock.format(new Date(receipt.created_at)),money(receipt.total),receipt.payment]);
-                function printReport(detail) {
-                    const content=element('div');
-                    content.append(element('p',dateRange+' · '+currency),
-                        element('p',`Net sales ${money(totals.sales)} · Recorded cost ${money(totals.cost)} · Known-cost gross profit ${money(margin)} · ${totals.bills} bills · Refunds ${money(totals.refunds)}`),
-                        element('h2','Daily summary'),table(dailyHeaders,dayRows),
-                        element('h2','Payments'),table(['Method','Net sales'],paymentRows),
-                        element('h2','Products'),table(productHeaders,productRows));
-                    if(detail) content.append(element('h2','All sales in range'),table(['Invoice','Date','Total','Payment'],salesRows),
-                        element('h2','All returns in range'),table(['Original invoice','Date','Refund','Payment'],returnRows));
-                    printDocument(detail?'Sales report pack':'Sales summary',content);
-                }
-                function reportCsv() {
-                    csvFile('sales-reports-'+stamp()+'.csv',[
-                        ['Summary','Period','Net sales','Recorded cost','Known-cost gross profit','Bills','Refunds'],
-                        ['Sales summary',dateRange,money(totals.sales),money(totals.cost),money(margin),totals.bills,money(totals.refunds)],
-                        [],dailyHeaders,...dayRows,[],productHeaders,...productRows,[],['Payment method','Net sales'],...paymentRows,
-                        [],['Invoice','Date','Total','Payment'],...salesRows,[],['Return: original invoice','Date','Refund','Payment'],...returnRows
-                    ]);
-                }
-                actions.append(action('Print summary',()=>printReport(false)),action('Print full report pack',()=>printReport(true)),
-                    action('Export reports CSV',reportCsv));
-                const reportTools=element('section',undefined,'pos-panel pos-report-generator');
-                reportTools.append(element('h3','Generate reports'),element('p',dateRange+' · '+currency),actions);
-                output.append(reportTools,lookup.panel,
-                    section('Daily sales report',dailyHeaders,dayRows),
-                    section('Product and service sales report',productHeaders,productRows),
-                    section('Payment method report',['Method','Net sales'],paymentRows),
-                    section('Sales history',['Invoice','Date','Total','Payment','',''],salesRows.map((row,i)=>[
-                        ...row,action('Reprint',()=>reprint(sales[i])),action('Return items',()=>returnSale(sales[i],{
-                            currency,reload:()=>Promise.all([reloadStock(),load()])
-                        }))
-                    ])),
-                    section('Return history',['Original invoice','Date','Refund','Payment',''],returnRows.map((row,i)=>[
-                        ...row,action('Print return',()=>printReturn(returns[i],currency))
-                    ]))
-                );
             } catch(error) {
-                if(sequence===ticket) status.textContent=error.message;
+                if(live()) status.textContent=error.message;
             }
         }
-        for(const [label,days] of [['Today',0],['Yesterday',-1],['Last 7 days',6],['Last 30 days',29]]) {
-            filters.append(action(label,()=>{
-                const date=new Date();
-                if(days===-1){date.setUTCDate(date.getUTCDate()-1);from.value=to.value=localDate(date);}
-                else{to.value=localDate(date);date.setUTCDate(date.getUTCDate()-days);from.value=localDate(date);}
-                return load();
+        await load();
+    }
+
+    const reportTypes={
+        daily:{title:'Daily sales report',sales:true,returns:true,payment:true},
+        'product-sales':{title:'Product and service sales report',sales:true,returns:true,category:true},
+        payments:{title:'Payment method report',sales:true,returns:true,payment:true},
+        sales:{title:'Sales history',sales:true,payment:true},
+        returns:{title:'Return history',returns:true,payment:true},
+        costs:{title:'Product and service costs',sales:true,returns:true,category:true},
+        catalog:{title:'Product and service catalog',category:true},
+        stock:{title:'Stock on hand',category:true,stock:true},
+        movements:{title:'Stock movement report',category:true,stock:true,movements:true}
+    };
+    const productColumns=['Product or service','Category','Barcode'];
+    const stockStates={
+        all:()=>true,
+        low:item=>Number(item.qty)>0&&Number(item.qty)<=5,
+        out:item=>Number(item.qty)<=0,
+        available:item=>Number(item.qty)>0
+    };
+    const categoryName=item=>String(item.category??'').trim()||'Uncategorized';
+    const numeric=value=>value==null?'':Number(value);
+
+    function reportContent(type,items,sales,returns,stockMoves,filters) {
+        const itemById=new Map(items.map(item=>[String(item.id),item]));
+        function rowSet(headers,rows,amounts=[],extra={}) {return {headers,rows,amounts,...extra};}
+        function itemMatches(item) {
+            return matchItem(item,filters.term,filters.category);
+        }
+        function fields(item) {
+            return [item.name,categoryName(item),item.barcode??''];
+        }
+
+        if(type==='sales'||type==='returns') {
+            const isSales=type==='sales';
+            const entries=isSales?sales:returns;
+            return rowSet([isSales?'Invoice':'Original invoice','Date',isSales?'Total':'Refund','Payment'],
+                entries.map(entry=>[entry.number,clock.format(new Date(entry.created_at)),Number(entry.total),entry.payment]),[2],{entries});
+        }
+        if(type==='catalog') return rowSet([...productColumns,'Selling price','Current unit cost','Status'],
+            items.filter(itemMatches).map(item=>[...fields(item),numeric(item.price),numeric(item.unit_cost),item.active?'Active':'Inactive']),[3,4]);
+        if(type==='stock') return rowSet([...productColumns,'Quantity on hand','Unit cost','Known stock value','Status'],
+            items.filter(item=>item.tracked&&stockStates[filters.stockStatus](item)&&itemMatches(item)).map(item=>[
+                ...fields(item),Number(item.qty),numeric(item.unit_cost),
+                item.unit_cost==null?'':Number(item.qty)*Number(item.unit_cost),item.active?'Active':'Inactive'
+            ]),[4,5],{note:'Stock on hand reflects current quantities. Values use each product’s recorded unit cost.'});
+        if(type==='movements') {
+            const matched=stockMoves.filter(move=>itemMatches(itemById.get(String(move.item))||{name:move.item}));
+            return rowSet(['Date','Product','Category','Quantity change','Reason'],matched.map(move=>{
+                const item=itemById.get(String(move.item))||{name:move.item};
+                return [clock.format(new Date(move.created_at)),item.name,categoryName(item),Number(move.delta),move.reason];
             }));
         }
-        filters.append(action('Apply dates',load));
-        await load();
+
+        const result=summarize(sales,returns,items);
+        if(type==='daily') return rowSet(
+            ['Date','Net sales','Recorded cost','Known-cost gross profit','Bills','Refunds'],
+            result.daily.map(([day,value])=>[day,value.sales,value.cost,value.knownRevenue-value.cost,value.bills,value.refunds]),
+            [1,2,3,5],{note:result.total.unknown+' transaction line(s) have no saved cost.'}
+        );
+        if(type==='payments') return rowSet(['Payment method','Net sales'],result.payments,[1]);
+
+        function productEntry(totals) {
+            return itemById.get(totals.itemId)||{name:totals.name};
+        }
+        if(type==='product-sales') return rowSet(
+            [...productColumns,'Net quantity','Net sales','Recorded cost','Known-cost gross profit','Lines without cost'],
+            result.products.filter(product=>itemMatches(productEntry(product))).map(product=>[
+                ...fields(productEntry(product)),product.qty,product.sales,product.known?product.cost:'',
+                product.known?product.knownRevenue-product.cost:'',product.unknown
+            ]),[4,5,6]
+        );
+
+        const rollups=new Map(result.products.filter(product=>product.itemId).map(product=>[product.itemId,product]));
+        const records=[
+            ...items.map(item=>({item,totals:rollups.get(String(item.id))})),
+            ...result.products.filter(product=>!itemById.has(product.itemId)).map(totals=>({item:{name:totals.name},totals}))
+        ].sort((a,b)=>a.item.name.localeCompare(b.item.name));
+        return rowSet([...productColumns,'Current unit cost','Recorded net cost','Net quantity','Lines without cost'],
+            records.filter(record=>itemMatches(record.item)).map(({item,totals})=>[
+                ...fields(item),numeric(item.unit_cost),totals?.known?totals.cost:'',totals?.qty??'',totals?.unknown??''
+            ]),[3,4],{note:'Current unit cost comes from the catalog. Recorded net cost uses the costs saved on sales and returns in the selected dates.'});
+    }
+
+    function appendReport(output,report,{type,title,caption,currency,reprint,refresh,generate}) {
+        const panel=element('section',undefined,'pos-panel pos-generated-report');
+        const subtitle=[...caption,currency].join(' · ');
+        const titleRow=element('header',undefined,'pos-report-result-header');
+        const heading=element('div');
+        heading.append(element('h3',title),element('p',subtitle));
+        const buttons=element('div',undefined,'pos-action-group');
+        const formatAmounts=(row,formatter)=>row.map((value,index)=>
+            report.amounts.includes(index)&&typeof value==='number'?formatter(value):value);
+        const displayRow=row=>formatAmounts(row,money);
+        const headers=report.entries?[...report.headers,'Actions']:report.headers;
+        function rowsForScreen(row,index) {
+            const cells=displayRow(row);
+            if(report.entries) {
+                const entry=report.entries[index];
+                const controls=element('div',undefined,'pos-action-group');
+                if(type==='sales') controls.append(
+                    action('Reprint',()=>reprint(entry)),
+                    action('Return items',()=>returnSale(entry,{currency,reload:async()=>{
+                        await refresh();
+                        await generate();
+                    }}))
+                );
+                else controls.append(action('Print return',()=>printReturn(entry,currency)));
+                cells.push(controls);
+            }
+            return cells;
+        }
+        const listing=pagedTable(headers,index=>rowsForScreen(report.rows[index],index),'No records match these parameters.');
+        listing.set(report.rows.map((_,index)=>index));
+        buttons.append(
+            action('Print report',()=>{
+                const content=element('div');
+                content.append(element('p',subtitle));
+                if(report.note)content.append(element('p',report.note));
+                content.append(table(report.headers,report.rows.map(displayRow)));
+                printDocument(title,content);
+            }),
+            action('Export CSV',()=>csvFile(type+'-report-'+stamp()+'.csv',[
+                [title,...caption,'Currency',currency],[],report.headers,...report.rows.map(row=>formatAmounts(row,value=>Number(money(value))))
+            ]))
+        );
+        titleRow.append(heading,buttons);
+        panel.append(titleRow);
+        if(report.note)panel.append(element('p',report.note,'pos-report-note'));
+        panel.append(listing.root);
+        output.append(panel);
+    }
+
+    function reportView(body,{currency,reprint,reloadStock,loadItems,items,stockEnabled}) {
+        const filters=element('div',undefined,'pos-filters pos-report-parameters');
+        const form=element('form',undefined,'pos-panel pos-report-generator');
+        const output=element('div',undefined,'pos-report-output');
+        const status=element('p',undefined,'pos-report-status');status.setAttribute('role','status');
+        const type=select(Object.entries(reportTypes).filter(([,spec])=>!spec.stock||stockEnabled)
+            .map(([id,spec])=>[spec.title,id]));
+        const category=select(categoryChoices(items,{all:true,uncategorized:true}));
+        const search=element('input');search.type='search';search.placeholder='Name, barcode or category';
+        const payment=select([['All payment methods',''],['Cash','Cash'],['Card','Card'],['Bank','Bank']]);
+        const stockStatus=select([['All stock statuses','all'],['Low stock (up to 5)','low'],['Out of stock','out'],['In stock','available']]);
+        const categoryField=field('Category',category),searchField=field('Product or service search',search);
+        const paymentField=field('Payment method',payment),stockField=field('Stock status',stockStatus);
+        const submit=element('button','Generate report','p');
+        submit.type='submit';
+        let sequence=0;
+        filters.append(field('Report type',type));
+        const dates=dateFields(filters,invalidate);
+        filters.append(categoryField,searchField,paymentField,stockField);
+        form.append(element('h3','Generate reports'),filters,submit);
+        body.append(element('h1','Sales reports'),form,status,output);
+
+        function timed(spec) {return Boolean(spec.sales||spec.returns||spec.movements);}
+        function invalidate() {
+            sequence++;
+            output.replaceChildren();
+            submit.disabled=false;
+            const spec=reportTypes[type.value];
+            dates.container.hidden=!timed(spec);
+            categoryField.hidden=searchField.hidden=!spec.category;
+            paymentField.hidden=!spec.payment;
+            stockField.hidden=type.value!=='stock';
+            status.textContent='Choose your parameters, then generate the report.';
+        }
+        type.addEventListener('change',()=>{
+            category.value='';
+            search.value='';
+            payment.value='';
+            stockStatus.value='all';
+        });
+        form.addEventListener('input',invalidate);
+        form.addEventListener('change',invalidate);
+        form.addEventListener('submit',event=>{event.preventDefault();generate();});
+        invalidate();
+
+        async function generate() {
+            const ticket=++sequence;
+            const live=()=>ticket===sequence&&body.isConnected;
+            submit.disabled=true;
+            output.replaceChildren();
+            status.textContent='Generating report…';
+            try {
+                const id=type.value,spec=reportTypes[id];
+                const selected={
+                    category:spec.category?category.value:'',
+                    term:spec.category?search.value.trim().toLowerCase():'',
+                    payment:spec.payment?payment.value:'',stockStatus:stockStatus.value
+                };
+                const date=timed(spec)?dates.read():null;
+                const caption=[date?.caption||'Current catalog'];
+                if(selected.category) caption.push(category.selectedOptions[0].textContent);
+                if(selected.term) caption.push('Search: '+search.value.trim());
+                if(selected.payment) caption.push(selected.payment);
+                if(id==='stock'&&selected.stockStatus!=='all') caption.push(stockStatus.selectedOptions[0].textContent);
+                const [[sales,returns],catalog]=await Promise.all([
+                    transactions(date,{...spec,payment:selected.payment},live),
+                    spec.category?loadItems():items
+                ]);
+                const stockMoves=spec.movements&&live()?await pages(offset=>sb.from('pos_movements')
+                    .select('id,item,delta,reason,created_at').gte('created_at',date.start).lt('created_at',date.end)
+                    .order('created_at',{ascending:false}).order('id',{ascending:false}).range(offset,offset+499),live):[];
+                if(!live())return;
+                const report=reportContent(id,catalog,sales,returns,stockMoves,selected);
+                status.textContent='';
+                appendReport(output,report,{type:id,title:spec.title,caption,currency,reprint,generate,refresh:reloadStock});
+            } catch(error) {
+                if(live()) status.textContent=error.message;
+            } finally {
+                if(live()) submit.disabled=false;
+            }
+        }
+    }
+
+    async function render(body,options) {
+        if(options.dashboard) return dashboardView(body,options);
+        reportView(body,options);
     }
     return {render};
 })();

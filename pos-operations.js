@@ -23,6 +23,49 @@ window.nsPosTools = (() => {
         for(const [label,value] of choices) input.add(new Option(label,value));
         return input;
     }
+    function categoryKey(name) {
+        return 'category:'+String(name??'').trim().toLowerCase();
+    }
+    function categoryChoices(items,{all=false,uncategorized=false}={}) {
+        const names=new Map();
+        for(const item of items) {
+            const label=String(item.category??'').trim();
+            const key=categoryKey(label);
+            if(label&&!names.has(key)) names.set(key,label);
+        }
+        const choices=[...names].sort((a,b)=>a[1].localeCompare(b[1])).map(([key,label])=>[label,key]);
+        if(uncategorized) choices.unshift(['Uncategorized',categoryKey('')]);
+        if(all) choices.unshift(['All categories','']);
+        return choices;
+    }
+    function matchItem(item,term,category) {
+        return (!category||categoryKey(item.category)===category) &&
+            [item.name,item.barcode,item.category].some(value=>String(value??'').toLowerCase().includes(term));
+    }
+    function pagedTable(headings,reportRow,empty='No matching records.') {
+        const root=element('div');
+        const listing=element('div',undefined,'pos-table-scroll');
+        const controls=element('div',undefined,'pos-paging');
+        const count=element('p');
+        count.setAttribute('role','status');
+        const previous=action('Previous page',()=>{page--;render();});
+        const next=action('Next page',()=>{page++;render();});
+        controls.append(count,previous,next);
+        root.append(listing,controls);
+        const perPage=25;
+        let data=[],page=0;
+        function render() {
+            const start=page*perPage;
+            const last=Math.min(start+perPage,data.length);
+            listing.replaceChildren(data.length?table(headings,data.slice(start,last).map(reportRow)):element('p',empty));
+            count.textContent=data.length?'Showing '+(start+1)+'–'+last+' of '+data.length:'';
+            previous.disabled=page===0;
+            next.disabled=last>=data.length;
+            previous.hidden=next.hidden=data.length<=perPage;
+        }
+        return {root,set(rows){data=rows;page=0;render();}};
+    }
+
     function errorIf({data,error}) {
         if(error) throw Error(error.message);
         return data;
@@ -110,32 +153,27 @@ window.nsPosTools = (() => {
         search.type='search';
         const status=select([['All statuses',''],['Low stock (5 or less)','low'],['Active','active'],['Inactive','inactive']]);
         filters.append(field('Search name, barcode or category',search),field('Stock status',status));
-        const list=element('div',undefined,'pos-table-scroll');
+        const listing=pagedTable(['Product and quantity','Barcode','Category','Status','',''],item=>[
+            item.name+' | Stock: '+item.qty+(Number(item.qty)<=5?' | LOW':''),
+            item.barcode,item.category,item.active?'Active':'Inactive',
+            action('Adjust stock',async()=>{
+                const change=await nsStockDialog(item);
+                if(!change)return;
+                errorIf(await sb.rpc('pos_adjust',{p_item:item.id,p_delta:change.delta,p_reason:change.reason}));
+                await reload();
+            }),
+            action('Price label',()=>labels(item))
+        ],'No tracked items match the filter.');
         const history=element('div',undefined,'pos-table-scroll');
         const receiving=element('div',undefined,'pos-action-group');
-        body.append(title, actions, receiving, filters, list, history);
+        body.append(title, actions, receiving, filters, listing.root, history);
         function visible() {
             const term=search.value.trim().toLowerCase();
             return tracked.filter(item=>
                 [item.name,item.barcode,item.category].some(value=>String(value??'').toLowerCase().includes(term)) &&
                 ({low:+item.qty<=5,active:item.active,inactive:!item.active})[status.value]!==false);
         }
-        function render() {
-            const shown=visible();
-            const stockRows=shown.map(item=>[
-                item.name+' | Stock: '+item.qty+(+item.qty<=5?' | LOW':''),
-                item.barcode, item.category,item.active?'Active':'Inactive',
-                action('Adjust stock',async()=>{
-                    const change=await nsStockDialog(item);
-                    if(!change)return;
-                    errorIf(await sb.rpc('pos_adjust',{p_item:item.id,p_delta:change.delta,p_reason:change.reason}));
-                    await reload();
-                }),
-                action('Price label',()=>labels(item))
-            ]);
-            list.replaceChildren(shown.length?table(['Product and quantity','Barcode','Category','Status','',''],stockRows)
-                :element('p','No tracked items match the filter.'));
-        }
+        const render=()=>listing.set(visible());
         search.oninput=status.onchange=render;
         actions.append(
             action('Price labels',()=>labels()),
@@ -348,5 +386,6 @@ window.nsPosTools = (() => {
         document.body.append(dialog);dialog.showModal();
     }
 
-    return {element,action,field,select,errorIf,missing,table,printDocument,csvFile,inventory,returnSale,findReturn,printReturn};
+    return {element,action,field,select,categoryKey,categoryChoices,matchItem,pagedTable,
+        errorIf,missing,table,printDocument,csvFile,formDialog,inventory,returnSale,findReturn,printReturn};
 })();
