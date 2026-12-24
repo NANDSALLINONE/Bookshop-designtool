@@ -205,8 +205,11 @@ function lines() {
 lines();
 d.oninput=()=>{discount=Number(d.value);calc();};
 r.oninput=()=>{received=r.value;calc();};
-c.oninput=()=>{customer=c.value;calc();};
-phone.oninput=()=>{customerPhone=phone.value;calc();};
+const customerSuggestions=nsPosCustomers.attach(c,phone,()=>{
+    customer=c.value;
+    customerPhone=phone.value;
+    calc();
+});
 pay.onchange=()=>{payment=pay.value;calc();};
 pay.setAttribute('aria-label','Payment method');
 const optional=node('details');optional.open=Boolean(warranty||remark);
@@ -251,7 +254,7 @@ const exactPayment=button('Exact payment',()=>{
     r.value=received;
     calc();
 });
-right.append(itemSummary,dl,cl,phoneLabel,pay,rl,optional,validation,total,change,exactPayment,saleActions);
+right.append(itemSummary,dl,cl,phoneLabel,customerSuggestions,pay,rl,optional,validation,total,change,exactPayment,saleActions);
 calc();
 }
 let catalogFilter={category:'',search:''};

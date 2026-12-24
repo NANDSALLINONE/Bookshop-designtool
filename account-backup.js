@@ -8,7 +8,7 @@ window.nsAccountBackup = (() => {
     const defaults={enabled:false,hours:24,lastSuccess:0,lastError:''};
     const sections={
         personal_projects:'Saved projects',designs:'Design templates',business_logos:'Business logo',
-        pos_settings:'POS settings',pos_items:'Products and services',pos_sales:'Sales history',
+        pos_settings:'POS settings',pos_items:'Products and services',pos_sales:'Sales history',pos_cash_drawer_entries:'Cash drawer entries',
         pos_movements:'Stock movements',pos_suppliers:'Suppliers',pos_grns:'Goods Received Notes'
     };
     const storageKey=account=>'ns.backup.settings.'+account;
@@ -37,7 +37,8 @@ window.nsAccountBackup = (() => {
             ['business_logos','user_id','user_id']
         ];
         if(posMode!=='none') sources.push(
-            ['pos_settings','owner','owner'], ['pos_items','owner','id'], ['pos_sales','owner','id']
+            ['pos_settings','owner','owner'], ['pos_items','owner','id'], ['pos_sales','owner','id'],
+            ['pos_cash_drawer_entries','owner','id',true]
         );
         if(posMode==='stock') sources.push(
             ['pos_movements','owner','id'], ['pos_suppliers','owner','id',true],
@@ -83,7 +84,7 @@ window.nsAccountBackup = (() => {
         try {
             const result=await createBackup(account,posMode);
             saveSettings(account,{...readSettings(account),lastSuccess:Date.now(),
-                lastError:result.unavailable.length?'Backup saved. The supplier or GRN tables were unavailable.':''});
+                lastError:result.unavailable.length?'Backup saved. Some optional account tables were unavailable.':''});
         } catch(error) {
             nextRetry=Date.now()+5*60*1000;
             try {saveSettings(account,{...readSettings(account),lastError:error.message});}
@@ -187,7 +188,7 @@ window.nsAccountBackup = (() => {
             status.textContent='Reading your account records…';
             try {
                 const result=await createBackup(account,posMode);
-                status.textContent=result.message+(result.unavailable.length?' Supplier or GRN tables were unavailable.':'');
+                status.textContent=result.message+(result.unavailable.length?' Some optional account tables were unavailable.':'');
             } catch(error) {status.textContent='Backup failed: '+error.message;}
             finally {lock(false);}
         },'p');
