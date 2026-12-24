@@ -50,7 +50,7 @@
                 <button type="button" id="edu-ai">Generate AI illustration</button>
                 <button type="button" id="edu-online">Find online pictures</button>
                 <button type="button" id="edu-share" hidden>＋ Publish shared picture</button>
-                <button type="button" class="p" id="edu-print" disabled>Print / Save PDF</button>
+                <button type="button" class="p" id="edu-print" disabled>Print</button>
             </div>
         </header>
         <div class="edu-work">
@@ -78,13 +78,20 @@
             <div class="edu-preview">
                 <header class="edu-preview-header">
                     <h2>Sheet preview</h2>
-                    <div aria-label="Preview pages" class="edu-pagination">
-                        <button type="button" id="edu-prev" aria-label="Previous page">‹</button>
-                        <span id="edu-page-count"></span>
-                        <button type="button" id="edu-next" aria-label="Next page">›</button>
-                    </div>
                 </header>
                 <div class="edu-stage" id="edu-stage" aria-label="A4 page preview"></div>
+                <div class="ns-bottom-controls edu-pagination" aria-label="Page controls">
+                    <button type="button" id="edu-prev" aria-label="Previous page">‹</button>
+                    <span id="edu-page-count" aria-live="polite"></span>
+                    <button type="button" id="edu-next" aria-label="Next page">›</button>
+                    <button type="button" id="edu-zoom-out" aria-label="Zoom out">−</button>
+                    <input type="range" id="edu-zoom" min="5" max="200" value="100" aria-label="Picture sheet zoom">
+                    <button type="button" id="edu-zoom-in" aria-label="Zoom in">+</button>
+                    <output id="edu-zoom-value">100%</output>
+                    <button type="button" id="edu-actual">100%</button>
+                    <button type="button" id="edu-fit">Fit page</button>
+                    <button type="button" id="edu-pdf" disabled>Save PDF</button>
+                </div>
             </div>
             <aside class="edu-properties" aria-label="A4 settings">
                 <h2>A4 layout</h2>
@@ -545,6 +552,7 @@
         return [...selected].map(id=>all.get(id)).filter(Boolean);
     }
 
+    let previewZoom=1, autoFit=true, savingPdf=false;
     function renderWorksheet() {
         reflectSelection();
         const items = selectedPictures();
@@ -563,6 +571,7 @@
         find('prev').disabled = pageIndex===0;
         find('next').disabled = pageIndex+1>=pages.length;
         find('print').disabled = !pages.length || !!printStage;
+        find('pdf').disabled = !pages.length || savingPdf;
         find('clear').disabled = !items.length;
         find('selected-title').textContent = `Selected pictures (${items.length})`;
         find('selected').replaceChildren(...items.map(item=>{
@@ -596,7 +605,11 @@
         if (sheet && stage.clientWidth) {
             const availableWidth = Math.max(1,stage.clientWidth-32);
             const availableHeight = Math.max(1,stage.clientHeight-32);
-            sheet.style.zoom = String(Math.min(1,availableWidth/sheet.offsetWidth,availableHeight/sheet.offsetHeight));
+            if(autoFit)previewZoom=Math.min(1,availableWidth/sheet.offsetWidth,availableHeight/sheet.offsetHeight);
+            previewZoom=Math.max(.05,Math.min(2,previewZoom));
+            sheet.style.zoom=String(previewZoom);
+            find('zoom').value=Math.round(previewZoom*100);
+            find('zoom-value').textContent=Math.round(previewZoom*100)+'%';
         }
     }
 
@@ -1044,9 +1057,32 @@
         renderWorksheet();
     };
     find('clear').onclick = ()=>{selected.clear();sizes.clear();editingPicture=undefined;renderWorksheet();};
-    find('prev').onclick = ()=>{pageIndex=Math.max(0,pageIndex-1);renderWorksheet();};
-    find('next').onclick = ()=>{pageIndex++;renderWorksheet();};
+    find('prev').onclick = ()=>{pageIndex=Math.max(0,pageIndex-1);renderWorksheet();find('stage').scrollTo(0,0);};
+    find('next').onclick = ()=>{pageIndex++;renderWorksheet();find('stage').scrollTo(0,0);};
     find('print').onclick = printWorksheet;
+    const setZoom=zoom=>{autoFit=false;previewZoom=zoom;fitPreview();};
+    find('zoom').oninput=()=>setZoom(Number(find('zoom').value)/100);
+    find('zoom-out').onclick=()=>setZoom(previewZoom-.1);
+    find('zoom-in').onclick=()=>setZoom(previewZoom+.1);
+    find('actual').onclick=()=>setZoom(1);
+    find('fit').onclick=()=>{autoFit=true;fitPreview();};
+    nsDesignOutput.wheel(find('stage'),()=>find('stage').firstElementChild,factor=>setZoom(previewZoom*factor));
+    find('pdf').onclick=async()=>{
+        const items=selectedPictures(), layout=getLayout(), pages=pagesFor(layout,items);
+        if(savingPdf||!pages.length)return;
+        savingPdf=true;find('pdf').disabled=true;
+        try {
+            const sheets=pages.map((pictures,index)=>makeSheet(layout,pictures,index));
+            sheets.push(...creditPages(layout,items));
+            await nsDesignOutput.savePages(sheets,layout.landscape?297:210,layout.landscape?210:297,
+                'Educational-Pictures.pdf',async stage=>{
+                    await Promise.all([...stage.querySelectorAll('img')].map(img=>imageLoads.get(img)||img.decode()));
+                    fitTitles(stage);
+                });
+            nsNotify('Educational pictures PDF saved.');
+        } catch(error) {nsNotify('Could not save the educational pictures PDF. '+error.message);}
+        finally {savingPdf=false;find('pdf').disabled=!pagesFor(getLayout(),selectedPictures()).length;}
+    };
     new ResizeObserver(fitPreview).observe(find('stage'));
     window.addEventListener('ns-workspace',event=>{
         if (event.detail!=='education') return;

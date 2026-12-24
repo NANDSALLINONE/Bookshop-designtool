@@ -17,7 +17,7 @@ window.nsFreeDesign = (() => {
         dsn: ['Templates', 'Browse sticker and cover page designs', '⊞'],
         shapes: ['Shapes Print', 'Lay out shapes and numbered print sheets', '◇']
     };
-    const limit = 50;
+    const limit = 50, maxPages = 20;
     const make = (tag, label, cls) => {
         const el = document.createElement(tag);
         if (label) el.textContent = label;
@@ -28,7 +28,7 @@ window.nsFreeDesign = (() => {
     const blank = preset => {
         const [,width,height,mmWidth,mmHeight] = presets[preset];
         return {title: preset === 'card' ? 'Untitled Name Card' : 'Untitled Artwork', width, height, mmWidth, mmHeight,
-            color: '#ffffff', transparent: false, layers: []};
+            color: '#ffffff', transparent: false, pages: [{layers:[]}]};
     };
     const safeColor = (color, fallback) => /^#[a-f0-9]{6}$/i.test(color || '') ? color : fallback;
     const imageData = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -77,7 +77,9 @@ window.nsFreeDesign = (() => {
         });
     }
     function normalize(project) {
-        if (!project || !Array.isArray(project.layers) || project.layers.length > limit ||
+        const pages=project?.pages??[{layers:project?.layers}];
+        if (!project || !Array.isArray(pages) || !pages.length || pages.length>maxPages ||
+            !pages.every(page=>Array.isArray(page?.layers)&&page.layers.length<=limit) ||
             ![project.width, project.height].every(n => Number.isInteger(n) && n >= 64 && n <= 4096))
             throw Error('This project is invalid or too large.');
         const design = {
@@ -86,7 +88,7 @@ window.nsFreeDesign = (() => {
             mmWidth: value(project.mmWidth, 10, 1500, project.width / 300 * 25.4),
             mmHeight: value(project.mmHeight, 10, 1500, project.height / 300 * 25.4),
             color: safeColor(project.color, '#ffffff'), transparent: Boolean(project.transparent),
-            layers: project.layers.map(layer => {
+            pages: pages.map(page=>({layers:page.layers.map(layer => {
                 if (!layer || !['text','image','rectangle','ellipse'].includes(layer.type)) throw Error('This project contains an invalid layer.');
                 const result = {id:newId(), name:String(layer.name || layer.type).slice(0,100), type:layer.type,
                     x:value(layer.x,-8192,8192,0), y:value(layer.y,-8192,8192,0), w:value(layer.w,12,8192,100), h:value(layer.h,12,8192,100),
@@ -101,7 +103,7 @@ window.nsFreeDesign = (() => {
                     font:String(layer.font || 'Arial').slice(0,100), fontSize:value(layer.fontSize,8,1000,48),
                     bold:Boolean(layer.bold), align:['left','center','right'].includes(layer.align)?layer.align:'left'});
                 return result;
-            })
+            })}))
         };
         return design;
     }
@@ -124,6 +126,11 @@ window.nsFreeDesign = (() => {
     function mount(root, key, back, preset) {
         let project = blank(preset), selection = null, active = false, gesture, saveTimer, epoch = 0, processing = false;
         const undo = [], redo = [], images = new Map();
+        let pageIndex=0, zoom=1, autoFit=true;
+        const layers=(doc=project,index=pageIndex)=>doc.pages[index].layers;
+        const withLayers=(items,doc=project,index=pageIndex)=>({...doc,
+            pages:doc.pages.map((page,n)=>n===index?{...page,layers:items}:page)});
+        const snapshot=()=>({project,selection,pageIndex});
         const stack = make('div', '', 'fd-stack');
         const inspector = make('div', '', 'fd-properties');
         const sheet = make('canvas');
@@ -141,6 +148,9 @@ window.nsFreeDesign = (() => {
         const heading = make('div','','fd-heading');
         heading.append(make('h1',preset==='card'?'Name Card Designer':'Free Design'));
         const layout = make('div','','fd-layout');
+        const preview = make('div','','fd-preview'), pageBar=make('div','','ns-bottom-controls');
+        pageBar.setAttribute('aria-label','Page controls');
+        preview.append(stage,pageBar);
         const sidebar = make('aside','','fd-sidebar');
         const material = make('div','','fd-document');
         const layersPanel = make('section');
@@ -148,7 +158,7 @@ window.nsFreeDesign = (() => {
         const propPanel = make('section');
         propPanel.append(make('h2','Properties'),inspector);
         sidebar.append(material,layersPanel,propPanel);
-        layout.append(stage,sidebar);
+        layout.append(preview,sidebar);
         toolbar.append(heading,actions);
         root.replaceChildren(toolbar,layout,message);
 
@@ -192,7 +202,7 @@ window.nsFreeDesign = (() => {
             const ticket=epoch;
             try {
                 if (file.size>25000000) throw Error('Choose an image smaller than 25 MB.');
-                if (project.layers.length>=limit) throw Error('This artwork has reached 50 layers.');
+                if (layers().length>=limit) throw Error('This artwork has reached 50 layers.');
                 const source=await createImageBitmap(file);
                 let preview;
                 try {
@@ -213,11 +223,11 @@ window.nsFreeDesign = (() => {
             try {
                 if(file.size>90000000) throw Error('This artwork file is too large.');
                 const data=JSON.parse(await file.text());
-                if(data?.format!=='ns-free-design'||data.version!==1) throw Error('Choose an N&S Free Design project.');
+                if(data?.format!=='ns-free-design'||![1,2].includes(data.version)) throw Error('Choose an N&S Free Design project.');
                 const loaded=normalize(data.design);
-                if(project.layers.length&&!window.confirm('Replace the current artwork? Save the project first if you want to keep a separate copy.')) return;
+                if(project.pages.some(page=>page.layers.length)&&!window.confirm('Replace the current artwork? Save the project first if you want to keep a separate copy.')) return;
                 epoch++;
-                commit(loaded, null);
+                commit(loaded,null,0);
                 report('Artwork opened.');
             } catch(error) {report(error instanceof SyntaxError?'This file is not a valid artwork project.':error.message);}
         };
@@ -226,7 +236,35 @@ window.nsFreeDesign = (() => {
             button('+ Rectangle',()=>add('rectangle')),button('+ Ellipse',()=>add('ellipse')));
         const undoButton=button('Undo',()=>step(undo,redo)),redoButton=button('Redo',()=>step(redo,undo));
         actions.append(undoButton,redoButton,button('Open project',()=>open.click()),button('Save project',saveProject),
-            button('PNG',()=>exportArt(false)),button('PDF',()=>exportArt(true)),pick,open);
+            pick,open);
+        const prev=button('‹',()=>selectPage(pageIndex-1)), next=button('›',()=>selectPage(pageIndex+1));
+        prev.setAttribute('aria-label','Previous page');
+        next.setAttribute('aria-label','Next page');
+        const count=make('span');
+        count.setAttribute('aria-live','polite');
+        const addPage=button('+ Page',()=>{
+            if(project.pages.length>=maxPages)return;
+            commit({...project,pages:[...project.pages,{layers:[]}]},null,project.pages.length);
+            stage.scrollTo(0,0);
+        });
+        const deletePage=button('Remove page',()=>{
+            if(project.pages.length<2)return;
+            if(layers().length&&!window.confirm('Remove this page and its layers?'))return;
+            const pages=project.pages.filter((_,i)=>i!==pageIndex);
+            commit({...project,pages},null,Math.min(pageIndex,pages.length-1));
+            stage.scrollTo(0,0);
+        });
+        const zoomRange=input('range',100,5,300);
+        zoomRange.setAttribute('aria-label','Artwork zoom');
+        zoomRange.oninput=()=>setZoom(Number(zoomRange.value)/100);
+        const zoomText=make('output','100%');
+        const zoomOut=button('−',()=>setZoom(zoom-.1)),zoomIn=button('+',()=>setZoom(zoom+.1));
+        zoomOut.setAttribute('aria-label','Zoom out');
+        zoomIn.setAttribute('aria-label','Zoom in');
+        pageBar.append(prev,count,next,addPage,deletePage,zoomOut,zoomRange,zoomIn,zoomText,
+            button('100%',()=>setZoom(1)),button('Fit page',()=>{autoFit=true;fit();stage.scrollTo(0,0);}),
+            button('Save PNG',()=>exportArt(false)),button('Save PDF',()=>exportArt(true)));
+        nsDesignOutput.wheel(stage,()=>wrap,factor=>{if(!gesture)setZoom(zoom*factor);});
         const presetPicker=select(Object.entries(presets).map(([id,[name]])=>[id,name]),preset);
         const format=make('div','','fd-format');
         field(format,'New canvas preset',presetPicker,()=>{});
@@ -239,51 +277,56 @@ window.nsFreeDesign = (() => {
             saveTimer=setTimeout(()=>draft(key,snapshot).catch(()=>report('Automatic recovery is unavailable. Use Save project to keep your work.')),250);
         }
         function updated() { render(); scheduleSave(); }
-        function commit(next, id=selection) {
-            undo.push({project,selection});
+        function selectPage(index) {
+            if(index<0||index>=project.pages.length||gesture)return;
+            pageIndex=index;selection=null;render();stage.scrollTo(0,0);
+        }
+        function commit(next, id=selection, index=pageIndex) {
+            undo.push(snapshot());
             if(undo.length>35) undo.shift();
             redo.length=0;
-            project=next;selection=id;
+            project=next;selection=id;pageIndex=index;
             updated();
         }
         function step(from,to) {
             if(!from.length||gesture) return;
-            to.push({project,selection});
-            ({project,selection}=from.pop());
+            to.push(snapshot());
+            ({project,selection,pageIndex}=from.pop());
             updated();
         }
-        function stateFor(id) { return project.layers.find(layer=>layer.id===id); }
-        function patch(id,fields) { commit({...project,layers:project.layers.map(layer=>layer.id===id?{...layer,...fields}:layer)}); }
+        function stateFor(id) { return layers().find(layer=>layer.id===id); }
+        function patch(id,fields) { commit(withLayers(layers().map(layer=>layer.id===id?{...layer,...fields}:layer))); }
         function add(type, details={}) {
-            if(project.layers.length>=limit) throw Error('This artwork has reached 50 layers.');
+            if(layers().length>=limit) throw Error('This artwork has reached 50 layers.');
             const w=details.w||project.width*.46,h=details.h||project.height*(type==='text'?.22:.35);
             const layer={id:newId(),type,name:{image:'Image',text:'Text',ellipse:'Ellipse',rectangle:'Rectangle'}[type],
                 x:(project.width-w)/2,y:(project.height-h)/2,w,h,angle:0,opacity:1,hidden:false,locked:false,
                 text:'Add your text',font:'Arial',fontSize:Math.round(project.width*.055),bold:false,align:'left',color:'#244665',...details};
-            commit({...project,layers:[...project.layers,layer]},layer.id);
+            commit(withLayers([...layers(),layer]),layer.id);
             if(type==='text') inspector.querySelector('textarea')?.focus();
         }
         function newProject(preset) {
-            if(project.layers.length&&!window.confirm('Start a new artwork? Save the current project first if you want to keep a separate copy.')) return;
+            if(project.pages.some(page=>page.layers.length)&&!window.confirm('Start a new artwork? Save the current project first if you want to keep a separate copy.')) return;
             epoch++;
-            commit(blank(preset),null);
+            autoFit=true;
+            commit(blank(preset),null,0);
             report('New artwork. Use Undo to return to the previous canvas.');
         }
         function layerOrder(id, delta) {
-            const n=project.layers.findIndex(layer=>layer.id===id), target=n+delta;
-            if(target<0||target>=project.layers.length)return;
-            const layers=[...project.layers];
-            [layers[n],layers[target]]=[layers[target],layers[n]];
-            commit({...project,layers});
+            const ordered=[...layers()];
+            const n=ordered.findIndex(layer=>layer.id===id),target=n+delta;
+            if(target<0||target>=ordered.length)return;
+            [ordered[n],ordered[target]]=[ordered[target],ordered[n]];
+            commit(withLayers(ordered));
         }
         function duplicate(layer) {
-            if(project.layers.length>=limit) throw Error('This artwork has reached 50 layers.');
+            if(layers().length>=limit) throw Error('This artwork has reached 50 layers.');
             const item={...layer,id:newId(),name:(layer.name+' copy').slice(0,100),x:layer.x+24,y:layer.y+24,locked:false};
-            commit({...project,layers:[...project.layers,item]},item.id);
+            commit(withLayers([...layers(),item]),item.id);
         }
         function remove(layer) {
             if (!layer || layer.locked) return;
-            commit({...project,layers:project.layers.filter(item=>item.id!==layer.id)},null);
+            commit(withLayers(layers().filter(item=>item.id!==layer.id)),null);
         }
         function imageFor(src) {
             if(!images.has(src)) {
@@ -311,8 +354,8 @@ window.nsFreeDesign = (() => {
             }
             return result;
         }
-        function paint(target, design, white=false) {
-            const {width,height,layers}=design;
+        function paint(target, design, items, white=false) {
+            const {width,height}=design;
             if(target.width!==width)target.width=width;
             if(target.height!==height)target.height=height;
             const ctx=target.getContext('2d');
@@ -321,7 +364,7 @@ window.nsFreeDesign = (() => {
                 ctx.fillStyle=design.transparent?'#fff':design.color;
                 ctx.fillRect(0,0,width,height);
             }
-            for(const layer of layers) {
+            for(const layer of items) {
                 if(layer.hidden) continue;
                 ctx.save();
                 ctx.translate(layer.x+layer.w/2,layer.y+layer.h/2);
@@ -346,7 +389,7 @@ window.nsFreeDesign = (() => {
             return ctx;
         }
         function drawPreview() {
-            const ctx=paint(sheet,project);
+            const ctx=paint(sheet,project,layers());
             const layer=stateFor(selection);
             const scale=project.width/Math.max(1,sheet.getBoundingClientRect().width);
             if(layer&&!layer.hidden) {
@@ -359,21 +402,29 @@ window.nsFreeDesign = (() => {
                 ctx.restore();
             }
         }
+        function setZoom(scale) {autoFit=false;zoom=scale;fit();}
         function fit() {
-            const scale=Math.min(680/project.height,1);
-            wrap.style.width=Math.min(1300,project.width*scale)+'px';
+            const width=stage.clientWidth,height=stage.clientHeight;
+            if(autoFit&&width&&height)zoom=Math.min(1,(width-56)/project.width,(height-56)/project.height);
+            zoom=value(zoom,.05,3,1);
+            zoomRange.value=Math.round(zoom*100);
+            zoomText.textContent=Math.round(zoom*100)+'%';
+            wrap.style.width=project.width*zoom+'px';
             wrap.style.aspectRatio=project.width+' / '+project.height;
             drawPreview();
         }
         function cleanImageCache() {
             const used=new Set([project,...undo.map(s=>s.project),...redo.map(s=>s.project)]
-                .flatMap(design=>design.layers.filter(layer=>layer.type==='image').map(layer=>layer.src)));
+                .flatMap(design=>design.pages.flatMap(page=>page.layers.filter(layer=>layer.type==='image').map(layer=>layer.src))));
             for(const src of images.keys()) if(!used.has(src)) images.delete(src);
         }
         function render() {
             fit();cleanImageCache();
             undoButton.disabled=!undo.length;redoButton.disabled=!redo.length;
-            empty.hidden=project.layers.length>0;
+            empty.hidden=layers().length>0;
+            count.textContent=(pageIndex+1)+' / '+project.pages.length;
+            prev.disabled=pageIndex===0;next.disabled=pageIndex+1>=project.pages.length;
+            addPage.disabled=project.pages.length>=maxPages;deletePage.disabled=project.pages.length<2;
             const current=stateFor(selection);
             docSettings.replaceChildren();
             field(docSettings,'Project name',input('text',project.title),title=>commit({...project,title:title.trim().slice(0,100)||'Untitled Artwork'}));
@@ -381,7 +432,7 @@ window.nsFreeDesign = (() => {
             field(docSettings,'Transparent background',input('checkbox',project.transparent),transparent=>commit({...project,transparent}));
             docSettings.append(make('small',project.width+' × '+project.height+' px · '+project.mmWidth+' × '+project.mmHeight+' mm'));
             stack.replaceChildren();
-            for(const layer of project.layers.slice().reverse()) {
+            for(const layer of layers().slice().reverse()) {
                 const row=make('div','','fd-layer');
                 row.classList.toggle('selected',layer.id===selection);
                 const choose=button(layer.name,()=>{selection=layer.id;render();stack.querySelector('.selected .fd-layer-name')?.focus();});
@@ -408,10 +459,10 @@ window.nsFreeDesign = (() => {
                 field(inspector,'Text',text,()=>{});
                 text.oninput=()=>{
                     if(!started) {
-                        undo.push({project,selection});if(undo.length>35)undo.shift();
+                        undo.push(snapshot());if(undo.length>35)undo.shift();
                         redo.length=0;started=true;
                     }
-                    project={...project,layers:project.layers.map(layer=>layer.id===current.id?{...layer,text:text.value}:layer)};
+                    project=withLayers(layers().map(layer=>layer.id===current.id?{...layer,text:text.value}:layer));
                     drawPreview();undoButton.disabled=false;redoButton.disabled=true;scheduleSave();
                 };
                 const available=new Map([['Arial','Arial'],['Georgia','Georgia'],['Nirmala UI','Nirmala UI'],
@@ -443,13 +494,13 @@ window.nsFreeDesign = (() => {
         }
         async function removeBackground(layer) {
             if(processing)return;
-            const ticket=epoch;
+            const ticket=epoch, sourcePage=pageIndex;
             processing=true;render();
             try {
                 const img=await imageFor(layer.src).ready;
                 const src=await nsDesignMask.cutout(img,report);
                 const current=stateFor(layer.id);
-                if(epoch!==ticket||!current||current.src!==layer.src||current.locked) return report('The image layer changed. Select it and try again.');
+                if(epoch!==ticket||sourcePage!==pageIndex||!current||current.src!==layer.src||current.locked) return report('The image layer changed. Select it and try again.');
                 patch(layer.id,{src});
                 report('Background removed. Use Undo to recover the original.');
             } catch(error) {
@@ -467,7 +518,7 @@ window.nsFreeDesign = (() => {
             const [hx,hy]=layer?selectedCorner(layer):[-10000,-10000];
             const radius=16*project.width/sheet.getBoundingClientRect().width;
             const resize=layer&&!layer.hidden&&!layer.locked&&Math.hypot(x-hx,y-hy)<=radius;
-            const hit=resize?layer:project.layers.slice().reverse().find(item=>{
+            const hit=resize?layer:layers().slice().reverse().find(item=>{
                 if(item.hidden) return false;
                 const [dx,dy]=rotate(x-item.x-item.w/2,y-item.y-item.h/2,-radians(item.angle));
                 return Math.abs(dx)<=item.w/2&&Math.abs(dy)<=item.h/2;
@@ -495,7 +546,7 @@ window.nsFreeDesign = (() => {
                 const [cx,cy]=rotate((w-l.w)/2,(h-l.h)/2,angle);
                 next={...l,w,h,x:l.x+(l.w-w)/2+cx,y:l.y+(l.h-h)/2+cy};
             }
-            project={...g.project,layers:g.project.layers.map(layer=>layer.id===l.id?next:layer)};
+            project=withLayers(layers(g.project).map(layer=>layer.id===l.id?next:layer),g.project);
             drawPreview();
         };
         function endGesture(event, cancelled) {
@@ -521,20 +572,32 @@ window.nsFreeDesign = (() => {
             }
         });
         new ResizeObserver(()=>{if(active&&!root.classList.contains('hide')) drawPreview();}).observe(wrap);
+        new ResizeObserver(()=>{if(active&&!root.classList.contains('hide'))fit();}).observe(stage);
         document.fonts.ready.then(()=>{if(active)drawPreview();});
         function fileName() {return project.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim()||'Artwork';}
         function saveProject() {
-            download(new Blob([JSON.stringify({format:'ns-free-design',version:1,design:project})],{type:'application/json'}),fileName()+'.nsdesign');
+            download(new Blob([JSON.stringify({format:'ns-free-design',version:2,design:project})],{type:'application/json'}),fileName()+'.nsdesign');
             report('Editable project saved.');
         }
         async function exportArt(pdf) {
-            const design=project,name=fileName();
-            await Promise.all(design.layers.filter(layer=>!layer.hidden&&layer.type==='image').map(layer=>imageFor(layer.src).ready));
+            const design=project,name=fileName(),index=pageIndex;
+            const pages=pdf?design.pages:[design.pages[index]];
+            await Promise.all(pages.flatMap(page=>page.layers.filter(layer=>!layer.hidden&&layer.type==='image')
+                .map(layer=>imageFor(layer.src).ready)));
             if(document.fonts) await document.fonts.ready;
-            const canvas=make('canvas');paint(canvas,design,pdf);
-            if(!pdf) {download(await blobOf(canvas,'image/png'),name+'.png');return;}
-            const data=new Uint8Array(await (await blobOf(canvas,'image/jpeg',.95)).arrayBuffer());
-            download(makePdf([{w:canvas.width,h:canvas.height,data}],design.mmWidth,design.mmHeight),name+'.pdf');
+            const canvas=make('canvas');
+            if(!pdf) {
+                paint(canvas,design, pages[0].layers);
+                download(await blobOf(canvas,'image/png'),name+(design.pages.length>1?'-page-'+(index+1):'')+'.png');
+                return;
+            }
+            const output=[];
+            for(const page of pages) {
+                paint(canvas,design,page.layers,true);
+                const data=new Uint8Array(await (await blobOf(canvas,'image/jpeg',.95)).arrayBuffer());
+                output.push({w:canvas.width,h:canvas.height,data});
+            }
+            download(makePdf(output,design.mmWidth,design.mmHeight),name+'.pdf');
         }
         render();
         const restore=draft(key).then(saved=>{if(saved&&epoch===0&&!undo.length) {project=normalize(saved);render();}})

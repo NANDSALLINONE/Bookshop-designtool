@@ -1,0 +1,25 @@
+@media screen {
+    .ns-bottom-controls {display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;
+        padding:8px 10px;background:#f8f9fd;border-top:1px solid #dce2f0;color:#192744;font-size:12px}
+    .ns-bottom-controls button {min-width:28px;min-height:30px}
+    .ns-bottom-controls input[type=range] {width:84px;min-height:24px;padding:0}
+    .ns-bottom-controls output {min-width:3em;text-align:center;font-variant-numeric:tabular-nums}
+    #v-education .edu-preview {grid-template-rows:auto minmax(0,1fr) auto}
+    #v-education .edu-stage {overflow:auto;place-items:safe center}
+    #v-cv .cvbar {flex-wrap:wrap}
+    #v-cv #cvviewport {overflow:auto}
+    .fd-preview {display:flex;flex-direction:column;min-width:0;min-height:0}
+    .fd-preview .fd-stage {flex:1;min-height:440px;height:clamp(440px,61dvh,700px);box-sizing:border-box;place-items:safe center}
+    .fd-preview .fd-sheet {max-width:none;justify-self:safe center}
+    .pos-shortcuts {display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:12px;
+        margin:0;padding:4px 10px;color:inherit}
+    .pos-shortcuts kbd {display:inline-block;padding:2px 5px;margin-inline-end:4px;border:1px solid currentColor;
+        border-radius:4px;font-family:inherit;font-size:11px}
+}
+@media screen and (max-width:760px) {
+    .fd-preview .fd-stage {min-height:260px;height:48dvh}
+}
+.ns-pdf-pages {position:fixed;top:0;left:-20000px;pointer-events:none;z-index:-1;color:#111;background:white}
+.ns-pdf-pages .edu-sheet [lang="si"] {font-family:"NS Picture Sinhala","Nirmala UI",sans-serif}
+.ns-pdf-pages .edu-sheet [lang="ta"] {font-family:"NS Picture Tamil","Nirmala UI",sans-serif}
+@media print {.ns-bottom-controls,.ns-pdf-pages,.pos-shortcuts {display:none!important}}
