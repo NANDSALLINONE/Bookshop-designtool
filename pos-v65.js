@@ -712,7 +712,7 @@ init=function() {
    }
    nsSuitePayments.attach(backup,user,me.role==='admin');
    home.append(cards,backup);
-   nsSuiteSubscriptions.attachHome(home,backup,user,me);
+   nsSuiteSubscriptions.attachHome(cards,backup,user,me);
    function card(kind,title,desc,fn) {
     const b=button('',fn);
     b.dataset.card=kind;
