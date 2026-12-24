@@ -5,7 +5,12 @@ let frequentProducts=[];const money=n=>Number(n).toFixed(2), stock=()=>access.po
 const root=node('section');root.id='v-pos';root.className='hide';el('v-des').before(root);const home=node('section');home.id='v-home';home.className='hide';root.before(home);
 const fields={name:'Business name',address:'Address',phone:'Telephone',prefix:'Invoice prefix',title:'Receipt title',footer:'Footer message',currency:'Currency',paper:'Paper size'};
 function input(label,value='',type='text'){const l=node('label',label),i=node('input');i.type=type;i.value=value;l.append(i);return [l,i]}
-function show(t,labelOptions){current=t;root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of [['dashboard','◫ Dashboard'],['billing','▣ Billing'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['reports','▥ Reports'],['settings','⚙ Settings']]){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');bar.append(b)};root.append(bar);const body=node('div');body.className='pos-body';root.append(body);if(t==='billing')billing(body);if(t==='items')catalog(body);if(t==='stock')inventory(body);if(t==='labels')nsPosLabels.render(body,{
+function show(t,labelOptions){current=t;root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of [['dashboard','◫ Dashboard'],['billing','▣ Billing'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['credit','Credit sales'],['reports','▥ Reports'],['settings','⚙ Settings']]){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');bar.append(b)};root.append(bar);const body=node('div');body.className='pos-body';root.append(body);if(t==='billing')billing(body);if(t==='items')catalog(body);if(t==='credit')nsPosCredit.render(body,{
+    currency:cfg.currency||'LKR',refreshReceipt:sales=>{
+        const latest=sales.find(sale=>sale.id===lastReceipt?.id);
+        if(latest) lastReceipt={...lastReceipt,...latest};
+    }
+}).catch(error=>nsNotify(error.message));if(t==='stock')inventory(body);if(t==='labels')nsPosLabels.render(body,{
     items,currency:cfg.currency||'LKR',allowStock:stock(),...labelOptions
 });if(t==='reports'||t==='dashboard')reports(body,t==='dashboard').catch(e=>body.append(node('p',e.message)));if(t==='settings'){body.classList.add('pos-settings');settings(body)}}
 async function loadCatalog() {
@@ -52,7 +57,7 @@ function billLineAmounts(line) {
     const perUnit=Math.min(line.price,Math.max(0,line.discount_per_unit||0));
     return {gross,net:asCents(line.qty*(line.price-perUnit))};
 }
-let discount=0,payment='Cash',received='',customer='',warranty='',remark='',lastReceipt=null;
+let discount=0,payment='Cash',received='',customer='',customerPhone='',warranty='',remark='',lastReceipt=null;
 function billing(body){body.classList.add('pos-grid');const left=node('div'),right=node('div');body.append(left,right);left.className='pos-panel';right.className='pos-panel';left.append(node('h2','Products & services'),button('Return items / find invoice',()=>nsPosTools.findReturn({reload:refresh,currency:cfg.currency||'LKR'})));const [sl,s]=input('Search / barcode');left.append(sl);const cats=node('div');cats.className='pos-cats';let category='',categoryLabel='';
 left.append(cats);
 const activeItems=items.filter(item=>item.active);
@@ -71,9 +76,16 @@ for(const [label,key] of [['All items',''],...nsPosTools.categoryChoices(activeI
     tiles.replaceChildren();
     const shown=term?activeItems.filter(item=>nsPosTools.matchItem(item,term,''))
         :category?activeItems.filter(item=>nsPosTools.categoryKey(item.category)===category):frequentProducts;
-    for(const i of shown){const b=button('',()=>addToBill(i));b.append(node('span',i.tracked?'▣':'◇'),node('strong',i.name),node('em',(cfg.currency||'LKR')+' '+money(i.price)));if(stock()&&i.tracked)b.append(node('small','Stock '+i.qty));tiles.append(b)}if(!tiles.children.length)tiles.append(node('p','No matching products. Add products in Products & services, or use Custom item / service.'))}s.oninput=filter;s.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){const i=items.find(i=>i.active&&i.barcode&&i.barcode===s.value.trim());if(i){e.preventDefault();addToBill(i);s.select()}}};filter();left.append(button('Custom item / service',async()=>{const name=await nsAsk('Description');if(!name?.trim())return;const p=await nsAsk('Unit price','','number');if(p===null)return;if(!p.trim()||!Number.isFinite(+p)||+p<0)throw Error('Invalid price');addToBill({name:name.trim(),price:+p})}));right.append(node('h2','Current bill'));const list=node('div');right.append(list);const [dl,d]=input('Bill discount',discount,'number'),[rl,r]=input('Amount received',received,'number'),[cl,c]=input('Customer (optional)',customer);const pay=node('select');for(const x of ['Cash','Card','Bank']){const o=node('option',x);o.value=x;pay.append(o)}pay.value=payment;const total=node('h2'),change=node('p');total.className='pos-total';const lineTotals=new Map();
+    for(const i of shown){const b=button('',()=>addToBill(i));b.append(node('span',i.tracked?'▣':'◇'),node('strong',i.name),node('em',(cfg.currency||'LKR')+' '+money(i.price)));if(stock()&&i.tracked)b.append(node('small','Stock '+i.qty));tiles.append(b)}if(!tiles.children.length)tiles.append(node('p','No matching products. Add products in Products & services, or use Custom item / service.'))}s.oninput=filter;s.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){const i=items.find(i=>i.active&&i.barcode&&i.barcode===s.value.trim());if(i){e.preventDefault();addToBill(i);s.select()}}};filter();left.append(button('Custom item / service',async()=>{const name=await nsAsk('Description');if(!name?.trim())return;const p=await nsAsk('Unit price','','number');if(p===null)return;if(!p.trim()||!Number.isFinite(+p)||+p<0)throw Error('Invalid price');addToBill({name:name.trim(),price:+p})}));right.append(node('h2','Current bill'));const list=node('div');right.append(list);const [dl,d]=input('Bill discount',discount,'number'),[rl,r]=input('Amount received',received,'number'),[cl,c]=input('Customer name (optional)',customer),[phoneLabel,phone]=input('Contact number (optional)',customerPhone,'tel');const pay=node('select');for(const x of ['Cash','Card','Bank','Credit']){const o=node('option',x);o.value=x;pay.append(o)}pay.value=payment;const total=node('h2'),change=node('p');total.className='pos-total';const lineTotals=new Map();
 const validation=node('p');
 validation.setAttribute('role','status');
+c.maxLength=200;
+c.autocomplete='off';
+phone.maxLength=40;
+phone.placeholder='07X XXX XXXX or +94';
+phone.autocomplete='off';
+r.min='0';
+r.step='.01';
 d.min='0';
 d.step='.01';
 function totals() {
@@ -105,6 +117,16 @@ function billIssue(values) {
     return '';
 }
 const itemSummary=node('p');
+function customerIssue(values) {
+    if(nsPosCredit.phoneNumber(customerPhone)===null) return 'Enter a valid 10-digit Sri Lankan contact number or +94 number.';
+    if(payment!=='Credit') return '';
+    if(!customer.trim()||!customerPhone.trim()) return 'Credit sales require a customer name and contact number.';
+    const deposit=Number(received);
+    if(deposit<0||Math.abs(deposit-asCents(deposit)/100)>1e-9||asCents(deposit)>=values.due) {
+        return 'Credit sales must have an unpaid balance. Enter a smaller amount received.';
+    }
+    return '';
+}
 function calc() {
     const values=totals(),issue=billIssue(values);
     for(const [line,output] of lineTotals) {
@@ -114,10 +136,17 @@ function calc() {
     d.max=String(values.net/100);
     itemSummary.textContent='Item discounts: '+money(values.itemDiscounts/100);
     itemSummary.hidden=!values.itemDiscounts;
-    validation.textContent=issue;
-    validation.hidden=!issue;
+    const message=issue||customerIssue(values);
+    validation.textContent=message;
+    validation.hidden=!message;
     total.textContent='Total: '+(cfg.currency||'LKR')+' '+(issue?'—':money(values.due/100));
-    change.textContent='Balance: '+(issue?'—':money(Number(received)-values.due/100));
+    const isCredit=payment==='Credit';
+    change.textContent=(isCredit?'Credit outstanding: ':'Balance: ')+(issue?'—':
+        money(isCredit?Math.max(0,values.due/100-Number(received)):Number(received)-values.due/100));
+    exactPayment.hidden=isCredit;
+    c.required=phone.required=isCredit;
+    cl.firstChild.textContent='Customer name'+(isCredit?' (required)':' (optional)');
+    phoneLabel.firstChild.textContent='Contact number'+(isCredit?' (required)':' (optional)');
 }
 function addToBill(item){add(item);lines();calc();}
 function lines() {
@@ -176,8 +205,9 @@ function lines() {
 lines();
 d.oninput=()=>{discount=Number(d.value);calc();};
 r.oninput=()=>{received=r.value;calc();};
-c.oninput=()=>customer=c.value;
-pay.onchange=()=>payment=pay.value;
+c.oninput=()=>{customer=c.value;calc();};
+phone.oninput=()=>{customerPhone=phone.value;calc();};
+pay.onchange=()=>{payment=pay.value;calc();};
 pay.setAttribute('aria-label','Payment method');
 const optional=node('details');optional.open=Boolean(warranty||remark);
 optional.append(node('summary','Warranty & remarks (optional)'));
@@ -187,16 +217,18 @@ for(const [label,value,set] of [['Warranty terms',warranty,value=>{warranty=valu
 }
 async function completeSale(deliver) {
     if(busy)return;
-    const issue=billIssue(totals());
+    const values=totals(),issue=billIssue(values)||customerIssue(values);
     if(issue) throw Error(issue);
     busy=true;
     try {
-        const result=await query(sb.rpc('pos_checkout_with_details',{
+        const result=await query(sb.rpc('pos_checkout_with_contact',{
             p_id:saleId,p_lines:cart,p_discount:discount,p_payment:payment,p_received:Number(received),
-            p_customer:customer,p_warranty:warranty,p_remark:remark
+            p_customer:customer,p_phone:nsPosCredit.phoneNumber(customerPhone),p_warranty:warranty,p_remark:remark
         }));
         lastReceipt=result;
-        cart=[];discount=0;received='';customer='';warranty='';remark='';saleId=crypto.randomUUID();
+        cart=[];discount=0;received='';customer='';customerPhone='';warranty='';remark='';
+        if(payment==='Credit') payment='Cash';
+        saleId=crypto.randomUUID();
         try {deliver(result);}
         finally {
             try {await refresh();}
@@ -212,13 +244,14 @@ completeAndPrint.className='p';
 saleActions.append(completeAndPrint,
     button('Complete sale & WhatsApp PDF',()=>completeSale(receipt=>receiptActions(receipt,true))));
 if(lastReceipt) saleActions.append(button('Last bill options',()=>receiptActions(lastReceipt)));
-right.append(itemSummary,dl,cl,pay,rl,optional,validation,total,change,button('Exact payment',()=>{
+const exactPayment=button('Exact payment',()=>{
     const values=totals(), issue=billIssue(values);
     if(issue) throw Error(issue);
     received=money(values.due/100);
     r.value=received;
     calc();
-}),saleActions);
+});
+right.append(itemSummary,dl,cl,phoneLabel,pay,rl,optional,validation,total,change,exactPayment,saleActions);
 calc();
 }
 let catalogFilter={category:'',search:''};
@@ -373,7 +406,7 @@ async function receiptLogo(f){if(!f||!['image/png','image/jpeg','image/webp'].in
 const templates=['modern','corporate','minimal'];
 const esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 function invoice(s,c){const thermal=c.paper==='80mm'||!c.paper, theme=/^#[0-9a-f]{6}$/i.test(c.accent||'')?c.accent:'#eab308', t=templates.includes(c.template)?c.template:'modern', logo=/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(c.logo||'')&&c.showLogo!==false?`<img class="logo" src="${c.logo}" alt="Business logo">`:'';const rgb=theme.slice(1).match(/../g).map(x=>parseInt(x,16));const ink=(rgb[0]*.299+rgb[1]*.587+rgb[2]*.114)>150?'#111':'#fff';const details=s.config?.ns_bill_details||{};const billNotes=[['Warranty',details.warranty],['Remarks',details.remark]].filter(([,value])=>value).map(([label,value])=>`<p><strong>${label}</strong>
-${esc(value)}</p>`).join('');const rows=s.lines.map((x,i)=>`<tr>${thermal?'':`<td>${i+1}</td>`}<td>${esc(x.name)}${nsPosReceiptPdf.discountText(x)?`<br><small>${esc(nsPosReceiptPdf.discountText(x))}</small>`:''}</td><td>${esc(x.qty)}</td><td>${money(x.price)}</td><td>${money(x.amount)}</td></tr>`).join('');return `<!doctype html><html><head><meta charset="utf-8"><title>Invoice</title><style>@page{size:${thermal?'auto':c.paper==='A5'?'A5':'A4'};margin:${thermal?'3mm':'10mm'}}*{box-sizing:border-box}body{margin:0;color:#171717;font:${thermal?'11px':'12px'} Arial,sans-serif;max-width:${thermal?'74mm':'100%'};print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:${thermal?'0':'5mm'};border-left:${thermal||t==='minimal'?'0':'4px solid '+theme}}header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}h1{font-size:${thermal?'18px':'27px'};margin:8px 0;overflow-wrap:anywhere}p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.logo{max-width:${thermal?'42mm':'32mm'};max-height:24mm;object-fit:contain}.meta{display:flex;justify-content:space-between;gap:10px;margin:22px 0}.meta div:last-child{text-align:right}table{width:100%;border-collapse:collapse;table-layout:auto}th,td{padding:${thermal?'5px 1px':'10px 5px'};text-align:right;overflow-wrap:anywhere}th:nth-child(${thermal?1:2}),td:nth-child(${thermal?1:2}){text-align:left}thead{display:table-header-group;background:${thermal||t==='minimal'?'white':theme};color:${thermal||t==='minimal'?'black':ink}}tr{break-inside:avoid}tbody tr:nth-child(even){background:${thermal?'white':'#f2f3f5'}}th{border-bottom:1px solid #777}.totals{margin:16px 0 0 auto;width:${thermal?'100%':'55%'};break-inside:avoid}.totals p{display:flex;justify-content:space-between;gap:8px}.grand{font-size:16px;font-weight:bold;padding:9px 0;border-top:2px solid ${thermal?'black':theme}}footer{text-align:center;margin-top:20px;white-space:pre-wrap;overflow-wrap:anywhere}.thermal header{display:flex;flex-direction:column-reverse;align-items:center;text-align:center}.thermal .meta{display:block;margin:12px 0}.thermal .meta div:last-child{text-align:left}.corporate header{border-bottom:4px solid ${theme};padding-bottom:12px}.minimal th{border-bottom:2px solid ${theme}}@media print{body{width:100%}}</style></head><body><main class="${thermal?'thermal':t}"><header><div><h1>${esc(c.name||me.shop||'Business')}</h1><p>${esc(c.address)}</p><p>${esc(c.phone)}</p></div>${logo}</header><section class="meta"><div><strong>Bill to</strong><p>${esc(s.customer||'Walk-in customer')}</p></div><div><strong>${esc(c.title||(thermal?'Receipt':'Invoice'))}</strong><p>${esc(c.prefix||'INV-')}${esc(s.number)}</p><p>${esc(new Date(s.created_at).toLocaleString())}</p></div></section><table><thead><tr>${thermal?'':'<th>No.</th>'}<th>Description</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table><section class="totals">${nsPosReceiptPdf.summary(s,c.currency||'LKR').map(([label,value])=>`<p${label==='Total'?' class="grand"':''}><span>${esc(label)}</span><span>${esc(value)}</span></p>`).join('')}</section>${billNotes}<footer>${esc(c.footer||'Thank you!')}</footer></main></body></html>`}
+${esc(value)}</p>`).join('');const rows=s.lines.map((x,i)=>`<tr>${thermal?'':`<td>${i+1}</td>`}<td>${esc(x.name)}${nsPosReceiptPdf.discountText(x)?`<br><small>${esc(nsPosReceiptPdf.discountText(x))}</small>`:''}</td><td>${esc(x.qty)}</td><td>${money(x.price)}</td><td>${money(x.amount)}</td></tr>`).join('');return `<!doctype html><html><head><meta charset="utf-8"><title>Invoice</title><style>@page{size:${thermal?'auto':c.paper==='A5'?'A5':'A4'};margin:${thermal?'3mm':'10mm'}}*{box-sizing:border-box}body{margin:0;color:#171717;font:${thermal?'11px':'12px'} Arial,sans-serif;max-width:${thermal?'74mm':'100%'};print-color-adjust:exact;-webkit-print-color-adjust:exact}main{padding:${thermal?'0':'5mm'};border-left:${thermal||t==='minimal'?'0':'4px solid '+theme}}header{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}h1{font-size:${thermal?'18px':'27px'};margin:8px 0;overflow-wrap:anywhere}p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.logo{max-width:${thermal?'42mm':'32mm'};max-height:24mm;object-fit:contain}.meta{display:flex;justify-content:space-between;gap:10px;margin:22px 0}.meta div:last-child{text-align:right}table{width:100%;border-collapse:collapse;table-layout:auto}th,td{padding:${thermal?'5px 1px':'10px 5px'};text-align:right;overflow-wrap:anywhere}th:nth-child(${thermal?1:2}),td:nth-child(${thermal?1:2}){text-align:left}thead{display:table-header-group;background:${thermal||t==='minimal'?'white':theme};color:${thermal||t==='minimal'?'black':ink}}tr{break-inside:avoid}tbody tr:nth-child(even){background:${thermal?'white':'#f2f3f5'}}th{border-bottom:1px solid #777}.totals{margin:16px 0 0 auto;width:${thermal?'100%':'55%'};break-inside:avoid}.totals p{display:flex;justify-content:space-between;gap:8px}.grand{font-size:16px;font-weight:bold;padding:9px 0;border-top:2px solid ${thermal?'black':theme}}footer{text-align:center;margin-top:20px;white-space:pre-wrap;overflow-wrap:anywhere}.thermal header{display:flex;flex-direction:column-reverse;align-items:center;text-align:center}.thermal .meta{display:block;margin:12px 0}.thermal .meta div:last-child{text-align:left}.corporate header{border-bottom:4px solid ${theme};padding-bottom:12px}.minimal th{border-bottom:2px solid ${theme}}@media print{body{width:100%}}</style></head><body><main class="${thermal?'thermal':t}"><header><div><h1>${esc(c.name||me.shop||'Business')}</h1><p>${esc(c.address)}</p><p>${esc(c.phone)}</p></div>${logo}</header><section class="meta"><div><strong>Bill to</strong><p>${esc(s.customer||'Walk-in customer')}</p>${nsPosCredit.contact(s)?`<p>${esc(nsPosCredit.contact(s))}</p>`:''}</div><div><strong>${esc(c.title||(thermal?'Receipt':'Invoice'))}</strong><p>${esc(c.prefix||'INV-')}${esc(s.number)}</p><p>${esc(new Date(s.created_at).toLocaleString())}</p></div></section><table><thead><tr>${thermal?'':'<th>No.</th>'}<th>Description</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table><section class="totals">${nsPosReceiptPdf.summary(s,c.currency||'LKR').map(([label,value])=>`<p${label==='Total'?' class="grand"':''}><span>${esc(label)}</span><span>${esc(value)}</span></p>`).join('')}</section>${billNotes}<footer>${esc(c.footer||'Thank you!')}</footer></main></body></html>`}
 function settings(body){const controls={};body.append(node('h2','Receipt settings'),button('Backup settings',()=>nsAccountBackup.open(access.pos)));let logo=cfg.logo||'';for(const [k,v] of Object.entries(fields)){const [l,x]=input(v,cfg[k]||'');if(k==='paper'){const s=node('select');for(const p of ['80mm','A5','A4'])s.append(node('option',p));s.value=cfg.paper||'80mm';l.replaceChild(s,x);controls[k]=s}else controls[k]=x;body.append(l)}const [al,accent]=input('Theme colour',cfg.accent||'#eab308','color');body.append(al);const [ll,showLogo]=input('Show logo','','checkbox');showLogo.checked=cfg.showLogo!==false;body.append(ll);const file=node('input');file.type='file';file.accept='image/png,image/jpeg,image/webp';body.append(node('label','Receipt logo (optional)'),file);let template=cfg.template||'modern';const thumbs=node('div');thumbs.style.cssText='display:flex;gap:12px;flex-wrap:wrap';thumbs.className='invoice-templates';body.append(node('h3','Invoice templates'),thumbs);const sample={number:'00001',created_at:new Date().toISOString(),customer:'Sample customer',lines:[{name:'Printing service',qty:2,price:50,amount:100}],total:100,discount:0,payment:'Cash',received:100};const values=()=>({...cfg,...Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v.value])),accent:accent.value,template,logo,showLogo:showLogo.checked});function preview(){thumbs.replaceChildren();for(const t of templates){const card=node('div');card.style.cssText='width:180px;border:2px solid '+(t===template?'#34d399':'#475569')+';padding:6px;border-radius:8px';const frame=node('iframe');frame.setAttribute('sandbox','');frame.title=t+' invoice thumbnail';frame.style.cssText='width:100%;height:220px;background:white;pointer-events:none';frame.srcdoc=invoice(sample,{...values(),paper:'A5',template:t}).replace('</style>','body{zoom:.48}</style>');card.append(frame,button(t,()=>{template=t;preview()}));thumbs.append(card)}}file.onchange=async()=>{try{logo=await receiptLogo(file.files[0]);preview()}catch(e){nsNotify(e.message)}};body.append(button('Use account business logo',async()=>{const x=await query(sb.from('business_logos').select('image').eq('user_id',me.id).maybeSingle());logo=x?.image||'';if(!logo)nsNotify('No business logo uploaded for this account');preview()}),button('Remove receipt logo',()=>{logo='';preview()}));for(const x of [...Object.values(controls),accent,showLogo])x.addEventListener('change',preview);preview();body.append(button('Preview selected receipt',()=>print(sample,values(),true)),button('Save settings',async()=>{const next=values();await query(sb.from('pos_settings').upsert({owner:me.id,config:next}));cfg=next;nsNotify('Settings saved')}))}
 function print(s,override,preview=false){const c=override||s.config||{},w=window.open('','_blank');if(!w){nsNotify('Print window unavailable. Reprint from sales history.');return}w.document.open();w.document.write(invoice(s,c));w.document.close();const run=()=>{if(w.closed)return;w.focus();if(!preview)w.print()};const images=[...w.document.images];Promise.all(images.map(i=>i.decode().catch(()=>{}))).then(run);}
 
@@ -398,7 +431,10 @@ function receiptActions(receipt,openWhatsApp=false) {
     const shareActions=node('div');
     shareActions.className='pos-action-group';
     shareActions.hidden=true;
-    dialog.append(heading,actions,status,shareActions);
+    const savedContact=nsPosCredit.contact(receipt);
+    dialog.append(heading);
+    if(savedContact) dialog.append(node('p','Customer WhatsApp number: '+savedContact));
+    dialog.append(actions,status,shareActions);
     let preparing;
     async function prepare() {
         if(!preparing) {
@@ -421,12 +457,15 @@ function receiptActions(receipt,openWhatsApp=false) {
         const payload={files:[file]};
         const canShare=typeof navigator.share==='function'&&navigator.canShare?.(payload);
         const fallback=node('a','Download PDF & open WhatsApp');
-        fallback.href='https://api.whatsapp.com/send?text='+encodeURIComponent('Please find your bill attached.');
+        const message=encodeURIComponent('Please find your bill attached.');
+        fallback.href=savedContact?'https://wa.me/'+savedContact.slice(1)+'?text='+message:
+            'https://api.whatsapp.com/send?text='+message;
         fallback.target='_blank';
         fallback.rel='noopener noreferrer';
         fallback.style.color='inherit';
         fallback.onclick=()=>download(file,file.name);
         shareActions.replaceChildren();
+        if(savedContact) shareActions.append(fallback);
         if(canShare) {
             shareActions.append(button('Choose WhatsApp in share menu',async()=>{
                 try {await navigator.share(payload);}
@@ -435,9 +474,9 @@ function receiptActions(receipt,openWhatsApp=false) {
                 }
             }));
         }
-        shareActions.append(fallback);
+        if(!savedContact) shareActions.append(fallback);
         shareActions.hidden=false;
-        status.textContent=canShare?'Choose WhatsApp in the share menu. You can also download and attach the PDF yourself.'
+        status.textContent=savedContact?'Open WhatsApp to load the saved customer number, then attach the downloaded PDF.':canShare?'Choose WhatsApp in the share menu. You can also download and attach the PDF yourself.'
             :'Download the PDF, then attach it to your chat in WhatsApp.';
     }
     dialog.addEventListener('close',()=>dialog.remove(),{once:true});
