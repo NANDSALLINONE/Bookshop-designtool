@@ -45,5 +45,53 @@ window.nsDesignOutput = (() => {
             download(makePdf(output,widthMm,heightMm),name);
         } finally {stage.remove();}
     }
-    return {wheel,savePages};
+    async function printArtwork(blobs, width, height) {
+        if(document.body.classList.contains('ns-art-printing'))return;
+        const stage=document.createElement('div');
+        stage.id='ns-art-print-stage';
+        stage.setAttribute('aria-hidden','true');
+        const style=document.createElement('style');
+        style.textContent='@page {size:'+width+'mm '+height+'mm;margin:0}';
+        const urls=blobs.map(blob=>URL.createObjectURL(blob));
+        const pages=urls.map(url=>{
+            const image=new Image();image.alt='';image.src=url;
+            image.style.width=width+'mm';image.style.height=height+'mm';
+            return image;
+        });
+        stage.append(style,...pages);
+        const cleanup=()=>{
+            stage.remove();urls.forEach(URL.revokeObjectURL);
+            document.body.classList.remove('ns-art-printing');
+            window.removeEventListener('afterprint',cleanup);
+        };
+        document.body.append(stage);
+        document.body.classList.add('ns-art-printing');
+        try {
+            await Promise.all(pages.map(image=>image.decode()));
+            window.addEventListener('afterprint',cleanup,{once:true});
+            if(width>=10&&height>=10&&window.nsPrinting) {
+                if(await nsPrinting.printDesign(width,height))cleanup();
+            } else window.print();
+        } catch(error) {cleanup();throw error;}
+    }
+
+    function styleDesignTools() {
+        const controls={
+            cvprint:'print',cvpdf:'pdf',cvsave:'save',cvopen:'folder',cvfit:'canvas',cvadd:'add',cvremove:'clear',
+            'cv-generate':'generate','cv-undo-generate':'undo',
+            'edu-print':'print','edu-pdf':'pdf','edu-fit':'canvas','edu-import':'image','edu-import-bulk':'duplicate',
+            'edu-ai':'ideas','edu-share':'add','edu-online':'folder','edu-add-all':'add','edu-clear':'clear'
+        };
+        for(const [id,icon] of Object.entries(controls)) {
+            const action=document.getElementById(id);
+            if(action?.tagName==='BUTTON')action.dataset.toolIcon=icon;
+        }
+        for(const action of document.querySelectorAll('#v-des .zoom-bar button,#v-shp .zoom-bar button')) {
+            if(action.dataset.z==='fit')action.dataset.toolIcon='canvas';
+            else if(action.textContent.trim()==='Save PDF')action.dataset.toolIcon='pdf';
+        }
+    }
+    document.addEventListener('DOMContentLoaded',styleDesignTools);
+    window.addEventListener('ns-workspace',styleDesignTools);
+    return {wheel,savePages,printArtwork};
 })();

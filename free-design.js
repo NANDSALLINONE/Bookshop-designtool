@@ -18,6 +18,9 @@ window.nsFreeDesign = (() => {
         shapes: ['Shapes Print', 'Lay out shapes and numbered print sheets', '◇']
     };
     const limit = 50, maxPages = 20;
+    const maximumSide=6000, maximumPixels=24000000, dpi=300, gridStep=32;
+    const units={mm:1,cm:10,in:25.4,px:25.4/dpi};
+    const validCanvas=(width,height)=>[width,height].every(n=>Number.isInteger(n)&&n>=64&&n<=maximumSide)&&width*height<=maximumPixels;
     const make = (tag, label, cls) => {
         const el = document.createElement(tag);
         if (label) el.textContent = label;
@@ -80,20 +83,20 @@ window.nsFreeDesign = (() => {
         const pages=project?.pages??[{layers:project?.layers}];
         if (!project || !Array.isArray(pages) || !pages.length || pages.length>maxPages ||
             !pages.every(page=>Array.isArray(page?.layers)&&page.layers.length<=limit) ||
-            ![project.width, project.height].every(n => Number.isInteger(n) && n >= 64 && n <= 4096))
+            !validCanvas(project.width,project.height))
             throw Error('This project is invalid or too large.');
         const design = {
             title: String(project.title || 'Untitled Artwork').slice(0, 100),
             width: project.width, height: project.height,
-            mmWidth: value(project.mmWidth, 10, 1500, project.width / 300 * 25.4),
-            mmHeight: value(project.mmHeight, 10, 1500, project.height / 300 * 25.4),
+            mmWidth: value(project.mmWidth, 5, 1500, project.width / 300 * 25.4),
+            mmHeight: value(project.mmHeight, 5, 1500, project.height / 300 * 25.4),
             color: safeColor(project.color, '#ffffff'), transparent: Boolean(project.transparent),
             pages: pages.map(page=>({layers:page.layers.map(layer => {
-                if (!layer || !['text','image','rectangle','ellipse'].includes(layer.type)) throw Error('This project contains an invalid layer.');
+                if (!layer || !['text','image','rectangle','ellipse','line'].includes(layer.type)) throw Error('This project contains an invalid layer.');
                 const result = {id:newId(), name:String(layer.name || layer.type).slice(0,100), type:layer.type,
-                    x:value(layer.x,-8192,8192,0), y:value(layer.y,-8192,8192,0), w:value(layer.w,12,8192,100), h:value(layer.h,12,8192,100),
+                    x:value(layer.x,-24000,24000,0), y:value(layer.y,-24000,24000,0), w:value(layer.w,12,24000,100), h:value(layer.h,12,24000,100),
                     angle:value(layer.angle,-360,360,0), opacity:value(layer.opacity,0,1,1), hidden:Boolean(layer.hidden), locked:Boolean(layer.locked),
-                    color:safeColor(layer.color,'#244665')};
+                    color:safeColor(layer.color,'#244665'), flippedX:Boolean(layer.flippedX), flippedY:Boolean(layer.flippedY)};
                 if (layer.type === 'image') {
                     if (typeof layer.src !== 'string' || layer.src.length > 26000000 || !imageData.test(layer.src))
                         throw Error('This project contains an unsupported image.');
@@ -101,7 +104,7 @@ window.nsFreeDesign = (() => {
                 }
                 if (layer.type === 'text') Object.assign(result, {text:String(layer.text || '').slice(0,4000),
                     font:String(layer.font || 'Arial').slice(0,100), fontSize:value(layer.fontSize,8,1000,48),
-                    bold:Boolean(layer.bold), align:['left','center','right'].includes(layer.align)?layer.align:'left'});
+                    bold:Boolean(layer.bold), italic:Boolean(layer.italic), align:['left','center','right'].includes(layer.align)?layer.align:'left'});
                 return result;
             })}))
         };
@@ -131,6 +134,9 @@ window.nsFreeDesign = (() => {
         const withLayers=(items,doc=project,index=pageIndex)=>({...doc,
             pages:doc.pages.map((page,n)=>n===index?{...page,layers:items}:page)});
         const snapshot=()=>({project,selection,pageIndex});
+        let tool='select', space=false, pan, gridVisible=false, snap=false, autoSelect=true;
+        const preferenceKey='ns-design-auto-select:'+key;
+        try {autoSelect=localStorage.getItem(preferenceKey)!=='off';} catch {}
         const stack = make('div', '', 'fd-stack');
         const inspector = make('div', '', 'fd-properties');
         const sheet = make('canvas');
@@ -152,20 +158,33 @@ window.nsFreeDesign = (() => {
         pageBar.setAttribute('aria-label','Page controls');
         preview.append(stage,pageBar);
         const sidebar = make('aside','','fd-sidebar');
-        const material = make('div','','fd-document');
-        const layersPanel = make('section');
-        layersPanel.append(make('h2','Layers'),stack);
-        const propPanel = make('section');
-        propPanel.append(make('h2','Properties'),inspector);
+        sidebar.id=root.id+'-panels';
+        sidebar.setAttribute('aria-label','Editing panels');
+        const rail = make('div','','fd-tool-rail');
+        rail.id=root.id+'-tools';
+        rail.setAttribute('role','group');
+        rail.setAttribute('aria-label','Design tools');
+        const options=make('div','','fd-tool-options');
+        const material = disclosure('Canvas');
+        const layersPanel = disclosure('Layers',stack);
+        const propPanel = disclosure('Properties',inspector);
         sidebar.append(material,layersPanel,propPanel);
-        layout.append(preview,sidebar);
-        toolbar.append(heading,actions);
+        layout.append(rail,preview,sidebar);
+        toolbar.append(heading,actions,options);
+        function disclosure(label,content) {
+            const section=make('details','','fd-panel');
+            section.open=true;
+            section.append(make('summary',label));
+            if(content)section.append(content);
+            return section;
+        }
         root.replaceChildren(toolbar,layout,message);
 
         function report(text) { message.textContent = text; }
-        function button(label, fn) {
+        function button(label, fn, icon) {
             const b = make('button', label);
             b.type = 'button';
+            if(icon){b.dataset.toolIcon=icon;b.setAttribute('aria-label',label);}
             b.onclick = () => {
                 try { Promise.resolve(fn()).catch(error => report(error.message)); }
                 catch (error) { report(error.message); }
@@ -174,6 +193,7 @@ window.nsFreeDesign = (() => {
         }
         function field(target,label,input,fn) {
             const wrapper = make('label', '', 'fd-field');
+            input.setAttribute('aria-label',label);
             wrapper.append(make('span',label),input);
             target.append(wrapper);
             input.onchange = () => fn(input.type === 'checkbox' ? input.checked : input.value);
@@ -231,12 +251,47 @@ window.nsFreeDesign = (() => {
                 report('Artwork opened.');
             } catch(error) {report(error instanceof SyntaxError?'This file is not a valid artwork project.':error.message);}
         };
-        actions.append(button('All tools',back),button('New',()=>newProject(presetPicker.value)),
-            button('+ Text',()=>add('text')),button('+ Image',()=>pick.click()),
-            button('+ Rectangle',()=>add('rectangle')),button('+ Ellipse',()=>add('ellipse')));
-        const undoButton=button('Undo',()=>step(undo,redo)),redoButton=button('Redo',()=>step(redo,undo));
-        actions.append(undoButton,redoButton,button('Open project',()=>open.click()),button('Save project',saveProject),
-            pick,open);
+        const selectTool=button('Select',()=>useTool('select'),'select');
+        selectTool.setAttribute('aria-keyshortcuts','V');
+        const panTool=button('Hand',()=>useTool('hand'),'hand');
+        panTool.setAttribute('aria-keyshortcuts','H');
+        rail.append(selectTool,panTool,button('+ Text',()=>{useTool('select');add('text');},'text'),
+            button('+ Image',()=>{useTool('select');pick.click();},'image'),
+            button('+ Rectangle',()=>{useTool('select');add('rectangle');},'rectangle'),
+            button('+ Ellipse',()=>{useTool('select');add('ellipse');},'ellipse'),
+            button('+ Line',()=>{useTool('select');add('line');},'line'));
+        function useTool(mode) {
+            tool=mode;
+            selectTool.setAttribute('aria-pressed',String(mode==='select'));
+            panTool.setAttribute('aria-pressed',String(mode==='hand'));
+            stage.classList.toggle('fd-hand',mode==='hand'||space);
+        }
+        useTool('select');
+        function togglePanel(label,element,icon,cls) {
+            const control=button(label,()=>{
+                const hidden=layout.classList.toggle(cls);
+                element.hidden=hidden;
+                control.setAttribute('aria-expanded',String(!hidden));
+            },icon);
+            control.setAttribute('aria-controls',element.id);
+            control.setAttribute('aria-expanded','true');
+            return control;
+        }
+        const undoButton=button('Undo',()=>step(undo,redo),'undo'),redoButton=button('Redo',()=>step(redo,undo),'redo');
+        const printButton=button('Print',printArtwork,'print');
+        actions.append(button('All tools',back,'templates'),button('New',()=>newProject(presetPicker.value),'add'),
+            button('Open project',()=>open.click(),'folder'),button('Save project',saveProject,'save'),undoButton,redoButton,
+            printButton,togglePanel('Tools',rail,'tools','fd-tools-hidden'),
+            togglePanel('Properties',sidebar,'properties','fd-panels-hidden'),pick,open);
+        const auto=input('checkbox',autoSelect);
+        const grid=input('checkbox',gridVisible), snapControl=input('checkbox',snap);
+        field(options,'Auto-select layer',auto,checked=>{
+            autoSelect=checked;
+            try {localStorage.setItem(preferenceKey,checked?'on':'off');} catch {}
+        });
+        field(options,'Show grid',grid,checked=>{gridVisible=checked;drawPreview();});
+        field(options,'Snap to grid',snapControl,checked=>{snap=checked;});
+        options.append(button('Canvas size',()=>canvasDialog(false),'canvas'));
         const prev=button('‹',()=>selectPage(pageIndex-1)), next=button('›',()=>selectPage(pageIndex+1));
         prev.setAttribute('aria-label','Previous page');
         next.setAttribute('aria-label','Next page');
@@ -246,7 +301,7 @@ window.nsFreeDesign = (() => {
             if(project.pages.length>=maxPages)return;
             commit({...project,pages:[...project.pages,{layers:[]}]},null,project.pages.length);
             stage.scrollTo(0,0);
-        });
+        },'add');
         const deletePage=button('Remove page',()=>{
             if(project.pages.length<2)return;
             if(layers().length&&!window.confirm('Remove this page and its layers?'))return;
@@ -263,13 +318,13 @@ window.nsFreeDesign = (() => {
         zoomIn.setAttribute('aria-label','Zoom in');
         pageBar.append(prev,count,next,addPage,deletePage,zoomOut,zoomRange,zoomIn,zoomText,
             button('100%',()=>setZoom(1)),button('Fit page',()=>{autoFit=true;fit();stage.scrollTo(0,0);}),
-            button('Save PNG',()=>exportArt(false)),button('Save PDF',()=>exportArt(true)));
+            button('Save PNG',()=>exportArt(false),'image'),button('Save PDF',()=>exportArt(true),'pdf'));
         nsDesignOutput.wheel(stage,()=>wrap,factor=>{if(!gesture)setZoom(zoom*factor);});
-        const presetPicker=select(Object.entries(presets).map(([id,[name]])=>[id,name]),preset);
+        const presetPicker=select([...Object.entries(presets).map(([id,[name]])=>[id,name]),['custom','Custom size…']],preset);
         const format=make('div','','fd-format');
         field(format,'New canvas preset',presetPicker,()=>{});
         const docSettings=make('div');
-        material.append(make('h2','Canvas'),format,docSettings);
+        material.append(format,docSettings);
 
         function scheduleSave() {
             clearTimeout(saveTimer);
@@ -298,19 +353,93 @@ window.nsFreeDesign = (() => {
         function patch(id,fields) { commit(withLayers(layers().map(layer=>layer.id===id?{...layer,...fields}:layer))); }
         function add(type, details={}) {
             if(layers().length>=limit) throw Error('This artwork has reached 50 layers.');
-            const w=details.w||project.width*.46,h=details.h||project.height*(type==='text'?.22:.35);
-            const layer={id:newId(),type,name:{image:'Image',text:'Text',ellipse:'Ellipse',rectangle:'Rectangle'}[type],
+            const w=details.w||project.width*.46,h=details.h||Math.max(12,project.height*(type==='text'?.22:type==='line'?.015:.35));
+            const layer={id:newId(),type,name:{image:'Image',text:'Text',ellipse:'Ellipse',rectangle:'Rectangle',line:'Line'}[type],
                 x:(project.width-w)/2,y:(project.height-h)/2,w,h,angle:0,opacity:1,hidden:false,locked:false,
                 text:'Add your text',font:'Arial',fontSize:Math.round(project.width*.055),bold:false,align:'left',color:'#244665',...details};
             commit(withLayers([...layers(),layer]),layer.id);
             if(type==='text') inspector.querySelector('textarea')?.focus();
         }
+        function replaceProject(next) {
+            if(project.pages.some(page=>page.layers.length)&&!window.confirm('Start a new artwork? Save the current project first if you want to keep a separate copy.'))return false;
+            epoch++;autoFit=true;commit(next,null,0);
+            stage.scrollTo(0,0);
+            report('New artwork. Undo restores the previous project.');
+            return true;
+        }
         function newProject(preset) {
-            if(project.pages.some(page=>page.layers.length)&&!window.confirm('Start a new artwork? Save the current project first if you want to keep a separate copy.')) return;
-            epoch++;
-            autoFit=true;
-            commit(blank(preset),null,0);
-            report('New artwork. Use Undo to return to the previous canvas.');
+            if(preset==='custom')canvasDialog(true);else replaceProject(blank(preset));
+        }
+        function canvasDialog(create) {
+            const dialog=make('dialog','','fd-canvas-dialog');
+            const form=make('form');
+            const title=create?'New custom canvas':'Resize canvas';
+            dialog.setAttribute('aria-label',title);
+            form.append(make('h2',title));
+            const unit=select([['mm','Millimeters'],['cm','Centimeters'],['in','Inches'],['px','Pixels']],'mm');
+            const width=input('number',project.mmWidth),height=input('number',project.mmHeight);
+            for(const control of [width,height]) {control.required=true;control.step='any';control.min='.01';}
+            let previous='mm';
+            field(form,'Unit',unit,chosen=>{
+                for(const control of [width,height]) {
+                    const current=Number(control.value);
+                    if(current>0)control.value=Number((current*units[previous]/units[chosen]).toFixed(chosen==='px'?0:3));
+                }
+                previous=chosen;
+            });
+            field(form,'Canvas width',width,()=>{});
+            field(form,'Canvas height',height,()=>{});
+            const treatment=select([['keep','Keep layer positions'],['center','Center existing artwork'],['scale','Scale artwork to fit']],'keep');
+            if(!create)field(form,'Existing artwork',treatment,()=>{});
+            form.append(make('small','Dimensions apply to every page. Custom sizes use 300 pixels per inch.'));
+            const error=make('p','','fd-form-error');error.setAttribute('role','alert');
+            const controls=make('div','','fd-buttons');
+            const confirm=make('button',create?'Create canvas':'Apply size');
+            confirm.type='submit';confirm.className='p';
+            controls.append(button('Cancel',()=>dialog.close()),confirm);
+            form.append(error,controls);
+            dialog.append(form);
+            form.onsubmit=event=>{
+                event.preventDefault();
+                const mmWidth=Number(width.value)*units[unit.value],mmHeight=Number(height.value)*units[unit.value];
+                const w=Math.round(mmWidth*dpi/25.4),h=Math.round(mmHeight*dpi/25.4);
+                if(!validCanvas(w,h)) {
+                    error.textContent='Use 64 to 6,000 pixels per side, with at most 24 million pixels total.';
+                    return;
+                }
+                const size={width:w,height:h,mmWidth,mmHeight};
+                if(create) {if(replaceProject({...blank(preset),...size}))dialog.close();return;}
+                resizeCanvas(size,treatment.value);dialog.close();
+            };
+            dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+            document.body.append(dialog);
+            dialog.showModal();
+            width.select();
+        }
+        function resizeCanvas(size, treatment) {
+            const scale=treatment==='scale'?Math.min(size.width/project.width,size.height/project.height):1;
+            const dx=treatment==='keep'?0:(size.width-project.width*scale)/2;
+            const dy=treatment==='keep'?0:(size.height-project.height*scale)/2;
+            const pages=treatment==='keep'?project.pages:project.pages.map(page=>({layers:page.layers.map(layer=>({
+                ...layer,x:value(layer.x*scale+dx,-24000,24000),y:value(layer.y*scale+dy,-24000,24000),
+                w:value(layer.w*scale,12,24000),h:value(layer.h*scale,12,24000),
+                ...(layer.type==='text'?{fontSize:value(layer.fontSize*scale,8,1000)}:{})
+            }))}));
+            epoch++;autoFit=true;
+            commit({...project,...size,pages});
+            stage.scrollTo(0,0);
+            report('Canvas resized on all pages.');
+        }
+        function alignLayer(layer, horizontal, vertical) {
+            const a=radians(layer.angle);
+            const halfWidth=(Math.abs(Math.cos(a)*layer.w)+Math.abs(Math.sin(a)*layer.h))/2;
+            const halfHeight=(Math.abs(Math.sin(a)*layer.w)+Math.abs(Math.cos(a)*layer.h))/2;
+            const x={left:halfWidth,center:project.width/2,right:project.width-halfWidth};
+            const y={top:halfHeight,center:project.height/2,bottom:project.height-halfHeight};
+            const next={};
+            if(horizontal)next.x=x[horizontal]-layer.w/2;
+            if(vertical)next.y=y[vertical]-layer.h/2;
+            patch(layer.id,next);
         }
         function layerOrder(id, delta) {
             const ordered=[...layers()];
@@ -369,6 +498,7 @@ window.nsFreeDesign = (() => {
                 ctx.save();
                 ctx.translate(layer.x+layer.w/2,layer.y+layer.h/2);
                 ctx.rotate(radians(layer.angle));
+                if(layer.type==='image')ctx.scale(layer.flippedX?-1:1,layer.flippedY?-1:1);
                 ctx.translate(-layer.w/2,-layer.h/2);
                 ctx.globalAlpha=layer.opacity;
                 ctx.fillStyle=layer.color;
@@ -377,7 +507,7 @@ window.nsFreeDesign = (() => {
                     if(img.complete&&img.naturalWidth)ctx.drawImage(img,0,0,layer.w,layer.h);
                 } else if(layer.type==='text') {
                     ctx.beginPath();ctx.rect(0,0,layer.w,layer.h);ctx.clip();
-                    ctx.font=(layer.bold?'bold ':'')+layer.fontSize+'px '+fontStack(layer.font);
+                    ctx.font=(layer.italic?'italic ':'')+(layer.bold?'bold ':'')+layer.fontSize+'px '+fontStack(layer.font);
                     ctx.textAlign=layer.align;ctx.textBaseline='top';
                     const x=layer.align==='center'?layer.w/2:layer.align==='right'?layer.w:0;
                     textLines(ctx,layer.text,layer.w).forEach((line,index)=>ctx.fillText(line,x,index*layer.fontSize*1.22));
@@ -390,6 +520,12 @@ window.nsFreeDesign = (() => {
         }
         function drawPreview() {
             const ctx=paint(sheet,project,layers());
+            if(gridVisible&&gridStep*zoom>=6) {
+                ctx.save();ctx.strokeStyle='#5974a65c';ctx.lineWidth=Math.min(2,1/zoom);ctx.beginPath();
+                for(let x=gridStep;x<project.width;x+=gridStep){ctx.moveTo(x,0);ctx.lineTo(x,project.height);}
+                for(let y=gridStep;y<project.height;y+=gridStep){ctx.moveTo(0,y);ctx.lineTo(project.width,y);}
+                ctx.stroke();ctx.restore();
+            }
             const layer=stateFor(selection);
             const scale=project.width/Math.max(1,sheet.getBoundingClientRect().width);
             if(layer&&!layer.hidden) {
@@ -438,8 +574,8 @@ window.nsFreeDesign = (() => {
                 const choose=button(layer.name,()=>{selection=layer.id;render();stack.querySelector('.selected .fd-layer-name')?.focus();});
                 choose.className='fd-layer-name';
                 choose.setAttribute('aria-pressed',String(layer.id===selection));
-                const visibility=button(layer.hidden?'Show':'Hide',()=>patch(layer.id,{hidden:!layer.hidden}));
-                const lock=button(layer.locked?'Unlock':'Lock',()=>patch(layer.id,{locked:!layer.locked}));
+                const visibility=button(layer.hidden?'Show':'Hide',()=>patch(layer.id,{hidden:!layer.hidden}),layer.hidden?'hidden':'visible');
+                const lock=button(layer.locked?'Unlock':'Lock',()=>patch(layer.id,{locked:!layer.locked}),layer.locked?'locked':'unlock');
                 visibility.setAttribute('aria-label',(layer.hidden?'Show ':'Hide ')+layer.name);
                 lock.setAttribute('aria-label',(layer.locked?'Unlock ':'Lock ')+layer.name);
                 row.append(choose,visibility,lock);
@@ -471,24 +607,36 @@ window.nsFreeDesign = (() => {
                 field(inspector,'Font',select([...available],current.font),font=>edit({font}));
                 field(inspector,'Text size (px)',input('number',current.fontSize,8,1000),fontSize=>edit({fontSize:value(fontSize,8,1000,current.fontSize)}));
                 field(inspector,'Bold',input('checkbox',current.bold),bold=>edit({bold}));
+                field(inspector,'Italic',input('checkbox',current.italic),italic=>edit({italic}));
                 field(inspector,'Alignment',select([['left','Left'],['center','Center'],['right','Right']],current.align),align=>edit({align}));
             }
             if(current.type!=='image')field(inspector,'Color',input('color',current.color),color=>edit({color}));
             const grid=make('div','','fd-number-grid');
-            for(const [label,key,min,max] of [['X','x',-8192,8192],['Y','y',-8192,8192],['Width','w',12,8192],['Height','h',12,8192],
+            for(const [label,key,min,max] of [['X','x',-24000,24000],['Y','y',-24000,24000],['Width','w',12,24000],['Height','h',12,24000],
                 ['Rotate °','angle',-360,360],['Opacity %','opacity',0,100]]) {
                 const unit=key==='opacity'?100:1;
                 field(grid,label,input('number',Math.round(current[key]*unit),min,max),next=>edit({[key]:value(next,min,max,current[key]*unit)/unit}));
             }
             inspector.append(grid);
             const controls=make('div','','fd-buttons');
-            controls.append(button('Move up',()=>layerOrder(current.id,1)),button('Move down',()=>layerOrder(current.id,-1)),
-                button('Duplicate',()=>duplicate(current)),button('Delete',()=>remove(current)));
+            controls.append(button('Move up',()=>layerOrder(current.id,1),'up'),button('Move down',()=>layerOrder(current.id,-1),'down'),
+                button('Duplicate',()=>duplicate(current),'duplicate'),button('Delete',()=>remove(current),'clear'));
+            const alignment=disclosure('Align to canvas');
+            alignment.open=false;
+            const alignButtons=make('div','','fd-buttons');
+            for(const [label,x,y,icon] of [['Left','left',null,'left'],['Center horizontally','center',null,'center'],
+                ['Right','right',null,'right'],['Top',null,'top','up'],['Center vertically',null,'center','vertical'],
+                ['Bottom',null,'bottom','down']]) {
+                alignButtons.append(button(label,()=>alignLayer(current,x,y),icon));
+            }
+            alignment.append(alignButtons);
+            inspector.append(alignment);
             if(current.type==='image') {
-                const cut=button('AI Remove Background',()=>removeBackground(current));
+                const cut=button('AI Remove Background',()=>removeBackground(current),'ideas');
                 cut.title='Processes the picture on this device. The first use downloads the model.';
                 cut.disabled=processing;
-                controls.append(cut);
+                controls.append(cut,button('Flip horizontal',()=>edit({flippedX:!current.flippedX}),'horizontal'),
+                    button('Flip vertical',()=>edit({flippedY:!current.flippedY}),'vertical'));
             }
             inspector.append(controls);
         }
@@ -512,18 +660,21 @@ window.nsFreeDesign = (() => {
             return [(event.clientX-box.left)*project.width/box.width,(event.clientY-box.top)*project.height/box.height];
         }
         sheet.onpointerdown=event=>{
-            if(event.button!==0)return;
+            if(event.button!==0||tool==='hand'||space)return;
             const [x,y]=point(event);
             const layer=stateFor(selection);
             const [hx,hy]=layer?selectedCorner(layer):[-10000,-10000];
             const radius=16*project.width/sheet.getBoundingClientRect().width;
             const resize=layer&&!layer.hidden&&!layer.locked&&Math.hypot(x-hx,y-hy)<=radius;
-            const hit=resize?layer:layers().slice().reverse().find(item=>{
-                if(item.hidden) return false;
+            const contains=item=>{
+                if(!item||item.hidden)return false;
                 const [dx,dy]=rotate(x-item.x-item.w/2,y-item.y-item.h/2,-radians(item.angle));
+                if(item.type==='ellipse')return (2*dx/item.w)**2+(2*dy/item.h)**2<=1;
                 return Math.abs(dx)<=item.w/2&&Math.abs(dy)<=item.h/2;
-            });
-            selection=hit?.id||null;render();sheet.focus({preventScroll:true});
+            };
+            const hit=resize?layer:autoSelect?layers().slice().reverse().find(contains):contains(layer)?layer:null;
+            if(autoSelect||hit)selection=hit?.id||null;
+            render();sheet.focus({preventScroll:true});
             if(!hit||hit.locked)return;
             gesture={pointer:event.pointerId,project,layer:hit,x,y,resize};
             sheet.setPointerCapture(event.pointerId);
@@ -534,11 +685,12 @@ window.nsFreeDesign = (() => {
             let dx=x-g.x,dy=y-g.y;
             if(Math.hypot(dx,dy)<1&&!g.changed)return;
             g.changed=true;
-            let next={...l,x:value(l.x+dx,-8192,8192),y:value(l.y+dy,-8192,8192)};
+            const snapValue=n=>snap&&!event.altKey?Math.round(n/gridStep)*gridStep:n;
+            let next={...l,x:value(snapValue(l.x+dx),-24000,24000),y:value(snapValue(l.y+dy),-24000,24000)};
             if(g.resize) {
                 const angle=radians(l.angle);
                 [dx,dy]=rotate(dx,dy,-angle);
-                let w=value(l.w+dx,12,8192),h=value(l.h+dy,12,8192);
+                let w=value(l.w+dx,12,24000),h=value(l.h+dy,12,24000);
                 if(l.type==='image') {
                     const scale=Math.min(w/l.w,h/l.h);
                     w=Math.max(12,l.w*scale);h=Math.max(12,l.h*scale);
@@ -560,6 +712,22 @@ window.nsFreeDesign = (() => {
         sheet.onpointerup=event=>endGesture(event,false);
         sheet.onpointercancel=event=>endGesture(event,true);
         sheet.onlostpointercapture=event=>endGesture(event,true);
+        stage.addEventListener('pointerdown',event=>{
+            if(event.button!==0||!(tool==='hand'||space)||gesture)return;
+            pan={id:event.pointerId,x:event.clientX,y:event.clientY,left:stage.scrollLeft,top:stage.scrollTop};
+            stage.setPointerCapture(event.pointerId);
+            stage.classList.add('fd-panning');
+        });
+        stage.addEventListener('pointermove',event=>{
+            if(pan?.id!==event.pointerId)return;
+            stage.scrollLeft=pan.left+pan.x-event.clientX;
+            stage.scrollTop=pan.top+pan.y-event.clientY;
+        });
+        function stopPan(event) {
+            if(pan?.id!==event.pointerId)return;
+            pan=null;stage.classList.remove('fd-panning');
+        }
+        for(const kind of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(kind,stopPan);
         document.addEventListener('keydown',event=>{
             if(!active||root.classList.contains('hide')||event.isComposing||
                 !root.isConnected||event.target.closest('input,textarea,select,[contenteditable],dialog'))return;
@@ -569,8 +737,20 @@ window.nsFreeDesign = (() => {
                 if(k==='y'||event.shiftKey)step(redo,undo);else step(undo,redo);
             } else if(k==='delete'&&selection) {
                 event.preventDefault();remove(stateFor(selection));
+            } else if(!event.altKey&&!event.ctrlKey&&!event.metaKey) {
+                const directions={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
+                const layer=stateFor(selection);
+                if(directions[k]&&layer&&!layer.locked&&!layer.hidden&&!gesture) {
+                    event.preventDefault();
+                    const [dx,dy]=directions[k],step=event.shiftKey?10:1;
+                    patch(layer.id,{x:value(layer.x+dx*step,-24000,24000),y:value(layer.y+dy*step,-24000,24000)});
+                } else if(k==='v'||k==='h')useTool(k==='v'?'select':'hand');
+                else if(k===' '&&event.target===sheet){event.preventDefault();space=true;useTool(tool);}
             }
         });
+        function releaseSpace() {if(space){space=false;useTool(tool);}}
+        document.addEventListener('keyup',event=>{if(event.key===' ')releaseSpace();});
+        window.addEventListener('blur',releaseSpace);
         new ResizeObserver(()=>{if(active&&!root.classList.contains('hide')) drawPreview();}).observe(wrap);
         new ResizeObserver(()=>{if(active&&!root.classList.contains('hide'))fit();}).observe(stage);
         document.fonts.ready.then(()=>{if(active)drawPreview();});
@@ -579,12 +759,30 @@ window.nsFreeDesign = (() => {
             download(new Blob([JSON.stringify({format:'ns-free-design',version:2,design:project})],{type:'application/json'}),fileName()+'.nsdesign');
             report('Editable project saved.');
         }
-        async function exportArt(pdf) {
-            const design=project,name=fileName(),index=pageIndex;
-            const pages=pdf?design.pages:[design.pages[index]];
+        async function printArtwork() {
+            if(document.body.classList.contains('ns-art-printing'))return;
+            const design=project;
+            printButton.disabled=true;
+            const canvas=make('canvas');
+            try {
+                await waitForArtwork(design.pages);
+                const pages=[];
+                for(const page of design.pages) {
+                    paint(canvas,design,page.layers,true);
+                    pages.push(await blobOf(canvas,'image/jpeg',.96));
+                }
+                await nsDesignOutput.printArtwork(pages,design.mmWidth,design.mmHeight);
+            } finally {printButton.disabled=false;}
+        }
+        async function waitForArtwork(pages) {
             await Promise.all(pages.flatMap(page=>page.layers.filter(layer=>!layer.hidden&&layer.type==='image')
                 .map(layer=>imageFor(layer.src).ready)));
             if(document.fonts) await document.fonts.ready;
+        }
+        async function exportArt(pdf) {
+            const design=project,name=fileName(),index=pageIndex;
+            const pages=pdf?design.pages:[design.pages[index]];
+            await waitForArtwork(pages);
             const canvas=make('canvas');
             if(!pdf) {
                 paint(canvas,design, pages[0].layers);
