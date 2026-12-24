@@ -172,16 +172,14 @@ window.nsPosReports = (() => {
         const header=element('header',undefined,'pos-overview-header');
         const status=element('p');status.setAttribute('role','status');
         const output=element('div',undefined,'pos-report-output');
-        const drawer=element('section',undefined,'card pos-cash-drawer');
         const payment=select([['All sales',''],['Exclude credit sales','exclude-credit'],['Credit only','Credit'],
             ['Cash only','Cash'],['Card only','Card'],['Bank only','Bank']]);
         header.append(element('h1','Sales dashboard'));
-        body.append(header,drawer,filters,status,output);
+        body.append(header,filters,status,output);
         const dates=dateFields(filters,load,6);
         filters.append(field('Sales to show',payment),action('Apply dates',load));
         payment.onchange=load;
         let sequence=0,disposeChart;
-        nsPosDrawer.render(drawer,currency);
         async function load() {
             const ticket=++sequence;
             const live=()=>ticket===sequence&&body.isConnected;
