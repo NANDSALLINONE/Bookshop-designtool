@@ -39,7 +39,11 @@ window.nsPosReports = (() => {
             const hour=bucket(hourly,hourFormat.format(stamp));
             const payment=event.payment||'Other';
             payments.set(payment,(payments.get(payment)||0)+sign*Number(event.total));
-            if(!isReturn) collected.set(payment,(collected.get(payment)||0)+Number(event.total));
+            if(!isReturn) {
+                const method=payment==='Credit'?'Credit deposits':payment;
+                const value=payment==='Credit'?Number(event.received||0):Number(event.total);
+                if(value) collected.set(method,(collected.get(method)||0)+value);
+            }
             const net=minor(event.total);
             const gross=event.lines.reduce((sum,line)=>sum+minor(line.amount),0);
             let grossSoFar=0;
@@ -199,6 +203,7 @@ window.nsPosReports = (() => {
         'product-sales':{title:'Product and service sales report',sales:true,returns:true,category:true},
         payments:{title:'Payment method report',sales:true,returns:true,payment:true},
         sales:{title:'Sales history',sales:true,payment:true},
+        credit:{title:'Credit sales report',credit:true},
         returns:{title:'Return history',returns:true,payment:true},
         costs:{title:'Product and service costs',sales:true,returns:true,category:true},
         catalog:{title:'Product and service catalog',category:true},
@@ -228,8 +233,11 @@ window.nsPosReports = (() => {
         if(type==='sales'||type==='returns') {
             const isSales=type==='sales';
             const entries=isSales?sales:returns;
-            return rowSet([isSales?'Invoice':'Original invoice','Date',isSales?'Total':'Refund','Payment'],
-                entries.map(entry=>[entry.number,clock.format(new Date(entry.created_at)),Number(entry.total),entry.payment]),[2],{entries});
+            return rowSet(isSales?['Invoice','Date','Total','Payment']:
+                ['Original invoice','Date','Return total','Payment','Applied to credit','Refund payable'],
+                entries.map(entry=>[entry.number,clock.format(new Date(entry.created_at)),Number(entry.total),entry.payment,
+                    ...(isSales?[]:[entry.credit_applied==null?'':Number(entry.credit_applied),Number(entry.cash_refund??entry.total)])]),
+                isSales?[2]:[2,4,5],{entries});
         }
         if(type==='catalog') return rowSet([...productColumns,'Selling price','Current unit cost','Status'],
             items.filter(itemMatches).map(item=>[...fields(item),numeric(item.price),numeric(item.unit_cost),item.active?'Active':'Inactive']),[3,4]);
@@ -334,7 +342,10 @@ window.nsPosReports = (() => {
             .map(([id,spec])=>[spec.title,id]));
         const category=select(categoryChoices(items,{all:true,uncategorized:true}));
         const search=element('input');search.type='search';search.placeholder='Name, barcode or category';
-        const payment=select([['All payment methods',''],['Cash','Cash'],['Card','Card'],['Bank','Bank']]);
+        const payment=select([['All payment methods',''],['Cash','Cash'],['Card','Card'],['Bank','Bank'],['Credit','Credit']]);
+        const creditStatus=nsPosCredit.statuses();
+        const creditSearch=element('input');creditSearch.type='search';creditSearch.placeholder='Name, phone or invoice';
+        const creditStatusField=field('Credit status',creditStatus),creditSearchField=field('Credit customer search',creditSearch);
         const stockStatus=select([['All stock statuses','all'],['Low stock (up to 5)','low'],['Out of stock','out'],['In stock','available']]);
         const categoryField=field('Category',category),searchField=field('Product or service search',search);
         const paymentField=field('Payment method',payment),stockField=field('Stock status',stockStatus);
@@ -343,11 +354,11 @@ window.nsPosReports = (() => {
         let sequence=0;
         filters.append(field('Report type',type));
         const dates=dateFields(filters,invalidate);
-        filters.append(categoryField,searchField,paymentField,stockField);
+        filters.append(categoryField,searchField,paymentField,stockField,creditStatusField,creditSearchField);
         form.append(element('h3','Generate reports'),filters,submit);
         body.append(element('h1','Sales reports'),form,status,output);
 
-        function timed(spec) {return Boolean(spec.sales||spec.returns||spec.movements);}
+        function timed(spec) {return Boolean(spec.sales||spec.returns||spec.movements||spec.credit);}
         function invalidate() {
             sequence++;
             output.replaceChildren();
@@ -357,6 +368,7 @@ window.nsPosReports = (() => {
             categoryField.hidden=searchField.hidden=!spec.category;
             paymentField.hidden=!spec.payment;
             stockField.hidden=type.value!=='stock';
+            creditStatusField.hidden=creditSearchField.hidden=!spec.credit;
             status.textContent='Choose your parameters, then generate the report.';
         }
         type.addEventListener('change',()=>{
@@ -364,6 +376,8 @@ window.nsPosReports = (() => {
             search.value='';
             payment.value='';
             stockStatus.value='all';
+            creditStatus.value='open';
+            creditSearch.value='';
         });
         form.addEventListener('input',invalidate);
         form.addEventListener('change',invalidate);
@@ -385,6 +399,22 @@ window.nsPosReports = (() => {
                 };
                 const date=timed(spec)?dates.read():null;
                 const caption=[date?.caption||'Current catalog'];
+                if(spec.credit) {
+                    const creditFilter=creditStatus.value;
+                    const term=creditSearch.value.trim().toLocaleLowerCase();
+                    caption.push(creditStatus.selectedOptions[0].textContent);
+                    if(term) caption.push('Search: '+creditSearch.value.trim());
+                    const sales=await nsPosCredit.list({date,live});
+                    if(!live()) return;
+                    const matching=sales.filter(sale=>nsPosCredit.matches(sale,term,creditFilter));
+                    const total=matching.reduce((sum,sale)=>sum+minor(nsPosCredit.amounts(sale).outstanding),0)/100;
+                    const report={headers:nsPosCredit.headers,rows:matching.map(nsPosCredit.row),amounts:[4,5,6,7,8],
+                        note:'Current outstanding for invoices issued in the selected dates: '+currency+' '+money(total)+'.'};
+                    caption.push('Outstanding '+money(total));
+                    status.textContent='';
+                    appendReport(output,report,{type:id,title:spec.title,caption,currency});
+                    return;
+                }
                 if(selected.category) caption.push(category.selectedOptions[0].textContent);
                 if(selected.term) caption.push('Search: '+search.value.trim());
                 if(selected.payment) caption.push(selected.payment);

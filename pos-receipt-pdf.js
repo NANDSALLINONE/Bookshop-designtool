@@ -8,13 +8,21 @@ window.nsPosReceiptPdf=(()=>{
     }
     function summary(sale,currency) {
         const itemDiscount=sale.lines.reduce((sum,line)=>sum+Math.round(Number(line.discount_amount||0)*100),0)/100;
+        const credit=sale.payment==='Credit';
+        const balances=credit?nsPosCredit.amounts(sale):null;
         return [
             ['Subtotal',money(Number(sale.total)+Number(sale.discount||0)+itemDiscount)],
             ...(itemDiscount?[['Item discounts',money(itemDiscount)]]:[]),
             ['Bill discount',money(sale.discount)],
             ['Total',currency+' '+money(sale.total)],
-            [String(sale.payment||'Payment')+' received',money(sale.received)],
-            ['Balance',money(Number(sale.received)-Number(sale.total))]
+            ...(credit?[
+                ['Paid toward invoice',money(balances.paid)],
+                ...(balances.creditApplied?[['Returns applied to credit',money(balances.creditApplied)]]:[]),
+                ['Credit outstanding',money(balances.outstanding)]
+            ]:[
+                [String(sale.payment||'Payment')+' received',money(sale.received)],
+                ['Balance',money(Number(sale.received)-Number(sale.total))]
+            ])
         ];
     }
     async function build(sale,shop) {
@@ -97,7 +105,7 @@ window.nsPosReceiptPdf=(()=>{
             font();
             if(first) {
                 for(const value of [config.address,config.phone,new Date(sale.created_at).toLocaleString(),
-                    'Bill to: '+(sale.customer||'Walk-in customer')]) {
+                    'Bill to: '+(sale.customer||'Walk-in customer'),nsPosCredit.contact(sale)]) {
                     if(!value) continue;
                     for(const line of wrap(value,usable)) {
                         text(line,margin,y,usable);
@@ -143,9 +151,10 @@ window.nsPosReceiptPdf=(()=>{
                 y+=lineHeight;
             }
         }
-        await ensureSpace(7*lineHeight);
+        const totals=summary(sale,config.currency||'LKR');
+        await ensureSpace((totals.length+1)*lineHeight);
         rule();
-        for(const [label,value] of summary(sale,config.currency||'LKR')) {
+        for(const [label,value] of totals) {
             font(size,label==='Total'?700:400);
             text(label,margin,y,usable*.54);
             text(value,right,y,usable*.45,'right');

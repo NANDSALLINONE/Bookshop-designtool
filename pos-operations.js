@@ -325,6 +325,10 @@ window.nsPosTools = (() => {
                 line.name,line.qty,line.restocked_item?'Yes':'—',currency+' '+Number(line.amount).toFixed(2)
             ])),element('p','Refund total: '+currency+' '+Number(receipt.total).toFixed(2)),
             element('p','Original payment method: '+receipt.payment));
+        if(receipt.credit_applied!=null) content.append(
+            element('p','Applied to credit: '+currency+' '+Number(receipt.credit_applied).toFixed(2)),
+            element('p','Refund payable: '+currency+' '+Number(receipt.cash_refund).toFixed(2))
+        );
         if(receipt.remark) content.append(element('p','Remarks: '+receipt.remark));
         printDocument('Return receipt',content);
     }
@@ -353,7 +357,12 @@ window.nsPosTools = (() => {
             const receipt=errorIf(await sb.rpc('pos_record_return',{
                 p_id:returnId,p_sale:sale.id,p_lines:lines,p_remark:remark.value.trim()
             }));
-            nsNotify('Return recorded. Refund amount: '+currency+' '+Number(receipt.total).toFixed(2)+'. Issue the refund using your payment method.');
+            if(receipt.credit_applied!=null) {
+                nsNotify('Return recorded. Credit reduced by '+currency+' '+Number(receipt.credit_applied).toFixed(2)+
+                    '. Refund payable: '+currency+' '+Number(receipt.cash_refund).toFixed(2)+'.');
+            } else {
+                nsNotify('Return recorded. Refund amount: '+currency+' '+Number(receipt.total).toFixed(2)+'. Issue the refund using your payment method.');
+            }
             printReturn(receipt,currency);
             try { await reload(); } catch(error) { nsNotify('The return was saved. Refresh POS to see the updated stock.'); }
         });
