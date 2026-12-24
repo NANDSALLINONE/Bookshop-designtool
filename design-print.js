@@ -53,10 +53,10 @@ async function printDesignPages(kind, button) {
         fit(stage);
         window.addEventListener('afterprint',cleanup,{once:true});
         document.body.classList.add('ns-design-printing');
-        window.print();
-    } catch {
+        if(await nsPrinting.printDesign(pw,ph)) cleanup();
+    } catch(error) {
         cleanup();
-        nsNotify('The print view could not open. Try Save PDF from the editor.');
+        nsNotify(error.message||'The print view could not open. Try Save PDF from the editor.');
     } finally {
         button.disabled = false;
         designPrintPending = false;
