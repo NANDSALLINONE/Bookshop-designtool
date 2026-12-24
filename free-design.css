@@ -1,0 +1,56 @@
+@media screen {
+    #v-home:has(.fd-menu) { padding: clamp(20px, 4vw, 56px); }
+    .fd-menu { max-width: 1120px; margin: 24px 0; }
+    .fd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px; }
+    #v-home .fd-tile { display: flex; text-align: start; align-items: center; justify-content: flex-start;
+        gap: 15px; min-height: 94px; border: 1px solid #dce2f0; border-radius: 14px; padding: 15px;
+        background: #fff; color: #192744; box-shadow: 0 2px 6px #1c315009; }
+    #v-home .fd-tile:hover { background: #f5f7ff; border-color: #8678d6; }
+    #v-home .fd-tile:focus-visible { outline: 2px solid #6046d0; outline-offset: 3px; }
+    .fd-tile div { min-width: 0; }
+    .fd-tile strong, .fd-tile small { display: block; }
+    .fd-tile strong { font-size: 15px; margin-bottom: 5px; }
+    .fd-tile small { color: #455777; font-size: 12px; line-height: 1.45; }
+    .fd-tile-icon { display: grid; place-items: center; width: 45px; height: 45px; flex: 0 0 45px;
+        border-radius: 13px; background: #edf0ff; color: #4932b5; font-size: 24px; }
+    #v-home .fd-featured { background: #31246b; color: #fff; border-color: #31246b; }
+    #v-home .fd-featured:hover { background: #433488; }
+    .fd-featured small { color: #eee9ff; }
+    .fd-featured .fd-tile-icon { background: #584898; color: #fff; }
+    .fd-workspace { padding: 14px; min-width: 0; color: #192744; }
+    .fd-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+        gap: 10px; padding: 10px 14px; background: #fff; border: 1px solid #dce2f0; border-radius: 12px 12px 0 0; }
+    .fd-workspace h1, .fd-workspace h2 { margin: 0; font-size: 17px; color: #192744; }
+    .fd-workspace h2 { margin-bottom: 11px; font-size: 14px; }
+    .fd-workspace .fd-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+    .fd-workspace button { white-space: normal; min-height: 32px; }
+    .fd-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(236px,300px); border: 1px solid #dce2f0; border-top: 0; }
+    .fd-stage { display: grid; place-items: center; min-height: 440px; padding: clamp(14px, 3vw, 36px);
+        background: radial-gradient(#a3b1ce 1px, transparent 1px) 0 0/18px 18px, #e4e9f3; overflow: auto; }
+    .fd-sheet { max-width: 100%; position: relative;
+        background: repeating-conic-gradient(#fff 0 25%,#e8ecf4 0 50%) 0 0/18px 18px;
+        box-shadow: 0 8px 23px #27386335; }
+    .fd-sheet canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+    .fd-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; text-align: center;
+        pointer-events: none; color: #61738c; font-size: 14px; }
+    .fd-empty[hidden] { display: none; }
+    .fd-sidebar { display: grid; align-content: start; max-height: 780px; overflow: auto; background: #fff; }
+    .fd-sidebar > * { padding: 12px; border-bottom: 1px solid #e5eaf3; min-width: 0; }
+    .fd-stack { display: grid; gap: 4px; max-height: 160px; overflow: auto; }
+    .fd-layer { display: flex; align-items: center; gap: 3px; background: #f4f7fc; border: 1px solid transparent; border-radius: 8px; padding: 3px; }
+    .fd-layer.selected { border-color: #6755cf; background: #eeebff; }
+    .fd-layer-name { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: start; }
+    .fd-layer button { font-size: 11px; line-height: 1.3; }
+    .fd-field { display: grid; gap: 4px; margin-bottom: 8px; font-size: 12px; color: #192744; }
+    .fd-field input:not([type=checkbox]), .fd-field textarea, .fd-field select { width: 100%; min-width: 0; box-sizing: border-box; }
+    .fd-field input[type=checkbox] { justify-self: start; }
+    .fd-number-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7px; }
+    .fd-sidebar p, .fd-sidebar small, .fd-status { font-size: 12px; color: #455777; }
+    .fd-status { min-height: 1.4em; margin: 8px 0; }
+}
+@media screen and (max-width: 760px) {
+    .fd-layout { grid-template-columns: minmax(0,1fr); }
+    .fd-sidebar { max-height: none; }
+    .fd-stage { min-height: 260px; }
+    .fd-workspace { padding: 8px; }
+}
