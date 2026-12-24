@@ -207,6 +207,7 @@ window.nsPosReports = (() => {
     }
 
     const reportTypes={
+        'cash-ledger':{title:'Daily cash ledger',ledger:true},
         daily:{title:'Daily sales report',sales:true,returns:true,payment:true},
         'product-sales':{title:'Product and service sales report',sales:true,returns:true,category:true},
         payments:{title:'Payment method report',sales:true,returns:true,payment:true},
@@ -341,6 +342,40 @@ window.nsPosReports = (() => {
         output.append(panel);
     }
 
+    async function cashLedgerReport(date,monthly,live) {
+        const rows=[];
+        const last=Date.parse(date.last);
+        const dayMs=86400000;
+        for(let start=Date.parse(date.first);start<=last&&live();start+=8*dayMs) {
+            const days=Array.from({length:Math.min(8,(last-start)/dayMs+1)},(_,offset)=>
+                new Date(start+offset*dayMs).toISOString().slice(0,10));
+            const snapshots=await Promise.all(days.map(day=>
+                sb.rpc('pos_cash_drawer_snapshot',{p_day:day}).then(errorIf)));
+            rows.push(...snapshots.map((data,index)=>[days[index],numeric(data.opening),
+                nsPosDrawer.balances(data).income,Number(data.cost_set_aside??0),Number(data.expenses??0),
+                numeric(data.closed_balance)]));
+        }
+        if(!live()) return;
+        const months=new Map();
+        for(const [day,opening,income,cost,expense,closing] of rows) {
+            const key=day.slice(0,7);
+            if(!months.has(key)) months.set(key,{first:day,last:day,opening,income:0,cost:0,expense:0,closing:''});
+            const month=months.get(key);
+            month.income+=minor(income);
+            month.cost+=minor(cost);
+            month.expense+=minor(expense);
+            month.last=day;
+            month.closing=closing;
+        }
+        return {
+            headers:[monthly?'Period within month':'Date','Opening balance','Net cash income','Cost set aside','Cash expenses','Closing balance'],
+            rows:monthly?[...months.values()].map(({first,last,opening,income,cost,expense,closing})=>
+                [first===last?first:first+' to '+last,opening,income/100,cost/100,expense/100,closing]):rows,
+            amounts:[1,2,3,4,5],
+            note:'Net cash income includes cash sales and cash credit repayments after cash refunds. Closing shows recorded cash. Blank balances mean no balance is available for that boundary date. Monthly balances use the first and last dates included in each month.'
+        };
+    }
+
     function reportView(body,{currency,reprint,reloadStock,loadItems,items,stockEnabled}) {
         const filters=element('div',undefined,'pos-filters pos-report-parameters');
         const form=element('form',undefined,'pos-panel pos-report-generator');
@@ -357,16 +392,18 @@ window.nsPosReports = (() => {
         const stockStatus=select([['All stock statuses','all'],['Low stock (up to 5)','low'],['Out of stock','out'],['In stock','available']]);
         const categoryField=field('Category',category),searchField=field('Product or service search',search);
         const paymentField=field('Payment method',payment),stockField=field('Stock status',stockStatus);
+        const ledgerGrouping=select([['Daily detail','daily'],['Monthly summary','monthly']]);
+        const ledgerField=field('Group cash ledger by',ledgerGrouping);
         const submit=element('button','Generate report','p');
         submit.type='submit';
         let sequence=0;
         filters.append(field('Report type',type));
         const dates=dateFields(filters,invalidate);
-        filters.append(categoryField,searchField,paymentField,stockField,creditStatusField,creditSearchField);
+        filters.append(ledgerField,categoryField,searchField,paymentField,stockField,creditStatusField,creditSearchField);
         form.append(element('h3','Generate reports'),filters,submit);
         body.append(element('h1','Sales reports'),form,status,output);
 
-        function timed(spec) {return Boolean(spec.sales||spec.returns||spec.movements||spec.credit);}
+        function timed(spec) {return Boolean(spec.sales||spec.returns||spec.movements||spec.credit||spec.ledger);}
         function invalidate() {
             sequence++;
             output.replaceChildren();
@@ -375,6 +412,7 @@ window.nsPosReports = (() => {
             dates.container.hidden=!timed(spec);
             categoryField.hidden=searchField.hidden=!spec.category;
             paymentField.hidden=!spec.payment;
+            ledgerField.hidden=!spec.ledger;
             stockField.hidden=type.value!=='stock';
             creditStatusField.hidden=creditSearchField.hidden=!spec.credit;
             status.textContent='Choose your parameters, then generate the report.';
@@ -407,6 +445,14 @@ window.nsPosReports = (() => {
                 };
                 const date=timed(spec)?dates.read():null;
                 const caption=[date?.caption||'Current catalog'];
+                if(spec.ledger) {
+                    const monthly=ledgerGrouping.value==='monthly';
+                    const report=await cashLedgerReport(date,monthly,live);
+                    if(!live()) return;
+                    status.textContent='';
+                    appendReport(output,report,{type:id,title:monthly?'Monthly cash ledger summary':spec.title,caption,currency});
+                    return;
+                }
                 if(spec.credit) {
                     const creditFilter=creditStatus.value;
                     const term=creditSearch.value.trim().toLocaleLowerCase();

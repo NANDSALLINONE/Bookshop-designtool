@@ -714,10 +714,10 @@
             fitTitles(stage);
             window.addEventListener('afterprint',cleanup,{once:true});
             document.body.classList.add('edu-printing');
-            window.print();
-        } catch {
+            if(await nsPrinting.printDesign(layout.landscape?297:210,layout.landscape?210:297)) cleanup();
+        } catch(error) {
             cleanup();
-            nsNotify('The picture sheet could not be printed.');
+            nsNotify(error.message||'The picture sheet could not be printed.');
         }
     }
 
