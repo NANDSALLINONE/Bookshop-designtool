@@ -90,7 +90,7 @@ const nsSuiteSubscriptions = (() => {
         modal.showModal();
     }
 
-    function attachHome(home,actions,user,profile) {
+    function attachHome(workspaceMenu,actions,user,profile) {
         if (profile.role === 'admin') return;
         const panel=node('section');
         panel.className='ns-subscription-panel';
@@ -116,7 +116,7 @@ const nsSuiteSubscriptions = (() => {
         });
         controls.append(renew,cancel,refresh);
         panel.append(heading,summary,controls);
-        home.querySelector('.suite-cards').before(panel);
+        workspaceMenu.before(panel);
         const notice=node('span');
         notice.className='ns-subscription-notice';
         notice.setAttribute('role','status');
@@ -152,8 +152,8 @@ const nsSuiteSubscriptions = (() => {
                 // Keep the editor's draft in memory while moving to the renewal screen.
                 for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
                 window.tab('home');
-                home.querySelector('.suite-cards').hidden=true;
-                home.querySelectorAll('.ns-home-actions > button:not([data-suite-payment-trigger])')
+                workspaceMenu.hidden=true;
+                actions.querySelectorAll(':scope > button:not([data-suite-payment-trigger])')
                     .forEach(control=>{control.hidden=true;});
                 document.querySelectorAll('#nav [data-module]:not([data-module="home"])')
                     .forEach(control=>{control.hidden=true;});
