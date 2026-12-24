@@ -107,9 +107,43 @@ window.nsPosDrawer=(()=>{
         const output=element('div');
         const filters=element('div',undefined,'pos-filters');
         filters.append(field('Drawer date (Sri Lanka time)',activeDay),action('Refresh drawer',load));
-        root.append(element('h2','Cash drawer'),filters,status,output);
+        root.append(element('h1','Cash Drawer'),filters,status,output);
         activeDay.onchange=load;
         let sequence=0;
+
+        function overview(data,values) {
+            const panel=element('section',undefined,'drawer-overview');
+            const heading=element('h2','Daily cash overview');
+            const group=element('div',undefined,'drawer-figures');
+            const hasOpening=data.opening!=null;
+            const tiles=[
+                ['Cash income after returns',values.income,'income'],
+                ['Cash expenses',Number(data.expenses||0),'expenses'],
+                ['Cost set aside',Number(data.cost_set_aside||0),'cost'],
+                ['Income left after cost and expenses',values.remaining,'remaining'],
+                ['Opening balance',data.opening,'balance'],
+                ['Expected drawer cash',hasOpening?values.expected:null,'balance'],
+                ['Recorded closing balance',data.closed_balance,'balance']
+            ];
+            const scale=Math.max(1,...tiles.slice(0,3).map(([,amount])=>Math.abs(amount)));
+            for(const [index,[label,amount,kind]] of tiles.entries()) {
+                const card=element('div',undefined,'drawer-figure');
+                card.dataset.kind=kind;
+                card.append(element('span',label),
+                    element('strong',amount==null?'—':money(amount,currency)));
+                if(index<3) {
+                    const track=element('div',undefined,'drawer-track');
+                    const bar=element('div');
+                    track.setAttribute('aria-hidden','true');
+                    bar.style.inlineSize=(Math.abs(amount)/scale*100)+'%';
+                    track.append(bar);
+                    card.append(track);
+                }
+                group.append(card);
+            }
+            panel.append(heading,group);
+            return panel;
+        }
 
         function display(day,data) {
             const values=balances(data);
@@ -149,7 +183,7 @@ window.nsPosDrawer=(()=>{
             const costNote=element('p','Suggested cost still to set aside: '+money(values.suggestedCost,currency)+
                 ' from recorded cash-sale costs after returns.'+
                 (Number(data.missing_cash_cost)?' '+data.missing_cash_cost+' cash sale or return line(s) have no saved cost.':''));
-            output.replaceChildren(group,body,element('h3','Daily cash ledger'),ledger,costNote,note);
+            output.replaceChildren(overview(data,values),group,body,element('h3','Daily cash ledger'),ledger,costNote,note);
             if(Number(data.credit_deposits)||Number(data.credit_refunds)) {
                 output.append(element('p','Credit deposits '+money(data.credit_deposits,currency)+' and credit refunds payable '+
                     money(data.credit_refunds,currency)+' have no recorded tender. Add a cash movement only if cash moved.'));
