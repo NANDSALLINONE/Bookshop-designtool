@@ -562,9 +562,15 @@ function receiptActions(receipt,openWhatsApp=false) {
     if(openWhatsApp) prepareWhatsApp().catch(error=>nsNotify(error.message));
 }
 
+const artwork=node('section'),nameCards=node('section');
+for(const [id,section] of [['free',artwork],['card',nameCards]]) {
+ section.id='v-'+id;
+ section.className='fd-workspace hide';
+ root.before(section);
+}
 const studioTab=window.tab;
 const oldInit=init;
-let initializing=null, initialized=false, workspace='home', studioView='', loadedPOS=false, posRequest;
+let initializing=null, initialized=false, workspace='home', loadedPOS=false, posRequest;
 let studioViews=[];
 function syncNav(t) {
  const nav=el('nav');
@@ -573,15 +579,15 @@ function syncNav(t) {
   b.hidden=admin ? me?.role!=='admin' : workspace!=='design';
  }
  for(const b of nav.querySelectorAll('[data-module]')) {
-  const active=b.dataset.module===workspace;
+  const active=b.dataset.module===workspace||(access.design&&workspace==='home'&&b.dataset.module==='design');
   b.classList.toggle('on',active);
   if(active)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');
  }
  for(const b of nav.querySelectorAll('button[id^="t-"]')) {
-  if(b.id==='t-'+t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  if(b.id==='t-'+(t==='card'?'free':t))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
  }
  const menu=el('project-menu');
- menu.hidden=workspace!=='design'||t==='education';
+ menu.hidden=workspace!=='design'||['education','free','card'].includes(t);
  menu.open=false;
  document.querySelector('.ui').dataset.workspace=workspace;
  window.dispatchEvent(new CustomEvent('ns-workspace',{detail:t}));
@@ -605,8 +611,14 @@ window.tab=function(t) {
  workspace=t==='pos'?'pos':t==='home'?'home':admin?'admin':'design';
  root.classList.toggle('hide',t!=='pos');
  home.classList.toggle('hide',t!=='home');
- studioTab(['home','pos'].includes(t)?'__none':t);
- if(workspace==='design')studioView=t;
+ artwork.classList.toggle('hide',t!=='free');
+ nameCards.classList.toggle('hide',t!=='card');
+ studioTab(['home','pos','free','card'].includes(t)?'__none':t);
+ if(t==='free'||t==='card') {
+  const panel=t==='card'?nameCards:artwork;
+  nsFreeDesign.show(panel,me.id+':'+t,()=>tab('home'),t==='card'?'card':'square');
+  el('t-free')?.classList.add('on');
+ }
  syncNav(t);
  if(t==='pos') {
   if (loadedPOS) show('billing');
@@ -631,22 +643,33 @@ init=function() {
    const nav=el('nav');
    studioViews=[...nav.querySelectorAll('button[id^="t-"]')].map(b=>b.id.slice(2)).filter(t=>!['usr','fnt'].includes(t));
    if(access.design){
+    const free=button('Free Design',()=>tab('free'));
+    free.id='t-free';
+    free.title='Free Design';
+    const mark=node('span','✦');
+    mark.className='nav-icon';
+    mark.setAttribute('aria-hidden','true');
+    const name=node('span','Free Design');
+    name.className='nav-label';
+    free.replaceChildren(mark,name);
+    el('suite-account').before(free);
+    studioViews.push('free','card');
     const dictionary=button('Dictionary',()=>nsSuiteDictionary.open());
     dictionary.id='t-dictionary';
     dictionary.type='button';
     dictionary.setAttribute('aria-haspopup','dialog');
     el('suite-account').before(dictionary);
    }
-   const design=()=>tab(studioView||studioViews[0]||'cv');
-   const modules=[['home','Home',()=>tab('home')],...(access.design?[['design','Design Studio',design]]:[]),...(access.pos!=='none'?[['pos','Point of Sale',()=>tab('pos')]]:[])];
+   const design=()=>tab('home');
+   const modules=[access.design?['design','Design Studio',design]:['home','Home',()=>tab('home')],...(access.pos!=='none'?[['pos','Point of Sale',()=>tab('pos')]]:[])];
    for(const [key,label,fn] of modules.reverse()) {
     const b=button(label,fn);
     b.dataset.module=key;
     nav.prepend(b);
    }
-   home.replaceChildren(node('h1','Your workspaces'),node('p','Choose a workspace to get started.'));
+   home.replaceChildren(node('h1',access.design?'Design Studio':'Your workspaces'),node('p',access.design?'Choose a tool to get started.':'Choose a workspace to get started.'));
    const cards=node('div');
-   cards.className='suite-cards';
+   cards.className=access.design?'fd-menu':'suite-cards';
    const backup=node('div');backup.className='ns-home-actions';
    if(nsSuiteSubscriptions.canWork(me)){
     backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)),button('Printer settings',()=>nsPrinting.open()),button('Dictionary',()=>nsSuiteDictionary.open()));
@@ -661,8 +684,8 @@ init=function() {
     b.append(node('strong',title),node('small',desc),node('span','Open workspace →'));
     cards.append(b);
    }
-   if(access.design)card('design','Design Studio','Stickers, cover pages, shapes and CVs',design);
-   if(access.pos!=='none')card('pos','Point of Sale',stock()?'Billing, inventory and sales reports':'Billing, products and sales reports',()=>tab('pos'));
+   if(access.design)nsFreeDesign.menu(cards,studioViews,id=>tab(id),access.pos!=='none'?()=>tab('pos'):null);
+   else if(access.pos!=='none')card('pos','Point of Sale',stock()?'Billing, inventory and sales reports':'Billing, products and sales reports',()=>tab('pos'));
    if(nsSuiteSubscriptions.canWork(me)&&!access.design&&access.pos==='none')home.append(node('p','Contact your administrator to enable a workspace.'));
    tab('home');
    el('app').classList.remove('hide');
