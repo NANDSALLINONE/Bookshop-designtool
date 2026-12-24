@@ -108,6 +108,47 @@ function editItem(item) {
     const [nameLabel,name]=input('Name',item?.name??'');
     name.required=true;
     const [barcodeLabel,barcode]=input('Barcode',item?.barcode??'');
+    const barcodeStatus=node('small');
+    barcodeStatus.setAttribute('role','status');
+    let generatingBarcode=false;
+    const generateBarcode=node('button','Generate barcode');
+    generateBarcode.type='button';
+    function updateBarcodeButton() {
+        generateBarcode.disabled=generatingBarcode||Boolean(barcode.value.trim());
+    }
+    barcode.oninput=()=>{
+        barcodeStatus.textContent='';
+        updateBarcodeButton();
+    };
+    generateBarcode.onclick=async()=>{
+        if(generateBarcode.disabled||submit.disabled) return;
+        generatingBarcode=true;
+        updateBarcodeButton();
+        barcodeStatus.textContent='Checking barcode availability…';
+        try {
+            for(let attempt=0;attempt<8;attempt++) {
+                // 14 digits fit the compact Code 128 label using digit pairs.
+                const random=crypto.getRandomValues(new Uint32Array(2));
+                const candidate='2999'+Array.from(random,n=>String(n%100000).padStart(5,'0')).join('');
+                const matches=await query(sb.from('pos_items').select('id').eq('barcode',candidate).limit(1));
+                if(!dialog.open||barcode.value.trim()) return;
+                if(matches.length) continue;
+                barcode.value=candidate;
+                barcodeStatus.textContent='Barcode generated. Save the item to keep it.';
+                barcode.focus();
+                return;
+            }
+            barcodeStatus.textContent='Could not find an unused barcode. Try again.';
+        } catch(error) {
+            if(dialog.open&&!barcode.value.trim()) {
+                barcodeStatus.textContent='Could not check barcodes. Check your connection and try again.';
+            }
+        } finally {
+            generatingBarcode=false;
+            updateBarcodeButton();
+        }
+    };
+    updateBarcodeButton();
     const [priceLabel,price]=input('Selling price',item?.price??'','number');
     price.min='0';price.step='.01';price.required=true;
     const [costLabel,cost]=input('Unit cost (blank = unknown)',item?.unit_cost??'','number');
@@ -129,18 +170,23 @@ function editItem(item) {
     trackLabel.hidden=!stock();
     const [activeLabel,active]=input('Active','','checkbox');
     active.checked=item?.active??true;
-    const {dialog,content}=tools.formDialog(item?'Edit product or service':'Add product or service',async()=>{
+    const {dialog,content,submit}=tools.formDialog(item?'Edit product or service':'Add product or service',async()=>{
+        if(generatingBarcode) throw Error('Wait for the barcode check to finish, then save.');
         const cleanName=name.value.trim();
         const typed=newCategory.value.trim();
         if(!cleanName)throw Error('Enter a product or service name.');
         if(category.value==='new'&&!typed)throw Error('Enter a name for the new category.');
         const categoryId=category.value==='new'?tools.categoryKey(typed):category.value;
         const savedCategory=categoryId===tools.categoryKey('')?'':choices.find(([,key])=>key===categoryId)?.[0]||typed;
-        await query(sb.rpc('pos_save_item_v61',{
+        const {error}=await sb.rpc('pos_save_item_v61',{
             p_id:item?.id||null,p_name:cleanName,p_barcode:barcode.value.trim(),p_category:savedCategory,
             p_price:price.valueAsNumber,p_tracked:stock()&&tracked.checked,p_active:active.checked,
             p_cost:cost.value===''?null:cost.valueAsNumber
-        }));
+        });
+        if(error?.code==='23505'&&error.message?.includes('pos_items_generated_barcode_unique')) {
+            throw Error('This barcode is already in use. Clear it and generate a new one, or enter another barcode.');
+        }
+        if(error) throw Error(error.message);
         try {
             await refresh();
             catalogFilter={category:categoryId,search:''};
@@ -149,7 +195,10 @@ function editItem(item) {
             nsNotify('Item saved. Refresh POS to load the latest catalog.');
         }
     });
-    content.append(nameLabel,barcodeLabel,tools.field('Category',category),newCategoryLabel,priceLabel,costLabel,trackLabel,activeLabel);
+    const barcodeActions=node('div');
+    barcodeActions.className='pos-action-group';
+    barcodeActions.append(generateBarcode,barcodeStatus);
+    content.append(nameLabel,barcodeLabel,barcodeActions,tools.field('Category',category),newCategoryLabel,priceLabel,costLabel,trackLabel,activeLabel);
     document.body.append(dialog);
     dialog.showModal();
 }
