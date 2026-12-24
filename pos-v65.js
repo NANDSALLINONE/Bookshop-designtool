@@ -5,7 +5,8 @@ let frequentProducts=[];const money=n=>Number(n).toFixed(2), stock=()=>access.po
 const root=node('section');root.id='v-pos';root.className='hide';el('v-des').before(root);const home=node('section');home.id='v-home';home.className='hide';root.before(home);
 const fields={name:'Business name',address:'Address',phone:'Telephone',prefix:'Invoice prefix',title:'Receipt title',footer:'Footer message',currency:'Currency',paper:'Paper size'};
 function input(label,value='',type='text'){const l=node('label',label),i=node('input');i.type=type;i.value=value;l.append(i);return [l,i]}
-function show(t,labelOptions){current=t;root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of [['dashboard','◫ Dashboard'],['billing','▣ Billing'],['drawer','Cash Drawer'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['credit','Credit sales'],['reports','▥ Reports'],['settings','⚙ Settings']]){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');if(k==='billing'){b.textContent=v+' · F8';b.title='Open POS Billing (F8)';b.setAttribute('aria-keyshortcuts','F8');}bar.append(b)};root.append(bar);
+const posSections=()=>[['dashboard','◫ Dashboard'],['billing','▣ Billing'],['drawer','Cash Drawer'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['credit','Credit sales'],['reports','▥ Reports'],['settings','⚙ Settings']];
+function show(t,labelOptions){current=t;rememberWorkspace('pos', t);root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of posSections()){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');if(k==='billing'){b.textContent=v+' · F8';b.title='Open POS Billing (F8)';b.setAttribute('aria-keyshortcuts','F8');}bar.append(b)};root.append(bar);
 const shortcuts=node('div');shortcuts.className='pos-shortcuts';shortcuts.setAttribute('aria-label','Point of Sale keyboard shortcuts');
 for(const [key,label] of [['F8','Open billing'],['F9','Print last saved bill']]) {
     const hint=node('span');hint.append(node('kbd',key),document.createTextNode(label));shortcuts.append(hint);
@@ -597,7 +598,10 @@ function receiptActions(receipt,openWhatsApp=false) {
     if(openWhatsApp) prepareWhatsApp().catch(error=>nsNotify(error.message));
 }
 
-const artwork=node('section'),nameCards=node('section');
+const artwork=node('section'),nameCards=node('section'),designMenu=node('section');
+designMenu.id='v-design-menu';
+designMenu.className='hide';
+root.before(designMenu);
 for(const [id,section] of [['free',artwork],['card',nameCards]]) {
  section.id='v-'+id;
  section.className='fd-workspace hide';
@@ -607,6 +611,21 @@ const studioTab=window.tab;
 const oldInit=init;
 let initializing=null, initialized=false, workspace='home', loadedPOS=false, posRequest;
 let studioViews=[];
+let resumeDesign, resumePOS, resumeTool;
+const lastView={};
+const resumeKey='ns-suite-resume:';
+function rememberWorkspace(kind,view) {
+ if(!me?.id||lastView[kind]===view)return;
+ lastView[kind]=view;
+ try {localStorage.setItem(resumeKey+me.id+':'+kind,view);} catch {}
+}
+function refreshResumeControls() {
+ const design=access.design&&studioViews.includes(lastView.design);
+ const pos=access.pos!=='none'&&posSections().some(([id])=>id===lastView.pos);
+ if(resumeDesign)resumeDesign.hidden=!design;
+ if(resumeTool)resumeTool.hidden=!design;
+ if(resumePOS)resumePOS.hidden=!pos;
+}
 function syncNav(t) {
  const nav=el('nav');
  for(const b of nav.querySelectorAll('button[id^="t-"]')) {
@@ -614,7 +633,7 @@ function syncNav(t) {
   b.hidden=admin ? me?.role!=='admin' : workspace!=='design';
  }
  for(const b of nav.querySelectorAll('[data-module]')) {
-  const active=b.dataset.module===workspace||(access.design&&workspace==='home'&&b.dataset.module==='design');
+  const active=b.dataset.module===workspace;
   b.classList.toggle('on',active);
   if(active)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');
  }
@@ -622,7 +641,7 @@ function syncNav(t) {
   if(b.id==='t-'+(t==='card'?'free':t))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
  }
  const menu=el('project-menu');
- menu.hidden=workspace!=='design'||['education','free','card'].includes(t);
+ menu.hidden=workspace!=='design'||['design-menu','education','free','card'].includes(t);
  menu.open=false;
  document.querySelector('.ui').dataset.workspace=workspace;
  window.dispatchEvent(new CustomEvent('ns-workspace',{detail:t}));
@@ -637,27 +656,32 @@ async function openPOS() {
  catch(e) { status.textContent=e.message;root.append(button('Retry',openPOS)); }
  finally {posRequest=null;}
 }
-window.tab=function(t) {
+window.tab=function(t,posView='billing') {
  const admin=['usr','fnt'].includes(t);
  if(t!=='home'&&!nsSuiteSubscriptions.canWork(me))return;
  if(t==='pos'&&access.pos==='none')return;
  if(admin&&me?.role!=='admin')return;
- if(!['pos','home'].includes(t)&&!admin&&(!access.design||!studioViews.includes(t)))return;
+ if(!['pos','home'].includes(t)&&!admin&&(!access.design||(t!=='design-menu'&&!studioViews.includes(t))))return;
+ if(studioViews.includes(t))rememberWorkspace('design',t);
+ if(t==='home'||t==='design-menu')refreshResumeControls();
  workspace=t==='pos'?'pos':t==='home'?'home':admin?'admin':'design';
  root.classList.toggle('hide',t!=='pos');
  home.classList.toggle('hide',t!=='home');
+ designMenu.classList.toggle('hide',t!=='design-menu');
  artwork.classList.toggle('hide',t!=='free');
  nameCards.classList.toggle('hide',t!=='card');
- studioTab(['home','pos','free','card'].includes(t)?'__none':t);
+ studioTab(['home','pos','design-menu','free','card'].includes(t)?'__none':t);
  if(t==='free'||t==='card') {
   const panel=t==='card'?nameCards:artwork;
-  nsFreeDesign.show(panel,me.id+':'+t,()=>tab('home'),t==='card'?'card':'square');
+  nsFreeDesign.show(panel,me.id+':'+t,()=>tab('design-menu'),t==='card'?'card':'square');
   el('t-free')?.classList.add('on');
  }
  syncNav(t);
  if(t==='pos') {
-  if (loadedPOS) show('billing');
-  else { current='billing'; openPOS(); }
+  current=posSections().some(([id])=>id===posView)?posView:'billing';
+  rememberWorkspace('pos',current);
+  if(loadedPOS)show(current);
+  else openPOS();
  }
 };
 init=function() {
@@ -695,32 +719,52 @@ init=function() {
     dictionary.setAttribute('aria-haspopup','dialog');
     el('suite-account').before(dictionary);
    }
-   const design=()=>tab('home');
-   const modules=[access.design?['design','Design Studio',design]:['home','Home',()=>tab('home')],...(access.pos!=='none'?[['pos','Point of Sale',()=>tab('pos')]]:[])];
+   for(const kind of ['design','pos']){
+    try {lastView[kind]=localStorage.getItem(resumeKey+me.id+':'+kind);} catch {}
+   }
+   const modules=[['home','Home',()=>tab('home')]];
+   if(access.design)modules.push(['design','Design Studio',()=>tab('design-menu')]);
+   if(access.pos!=='none')modules.push(['pos','Point of Sale',()=>tab('pos')]);
    for(const [key,label,fn] of modules.reverse()) {
     const b=button(label,fn);
     b.dataset.module=key;
     nav.prepend(b);
    }
-   home.replaceChildren(node('h1',access.design?'Design Studio':'Your workspaces'),node('p',access.design?'Choose a tool to get started.':'Choose a workspace to get started.'));
-   const cards=node('div');
-   cards.className=access.design?'fd-menu':'suite-cards';
+   home.replaceChildren(node('h1','Home'),node('p','Choose a workspace to get started.'));
+   const workspaceMenu=node('div'),cards=node('div'),resume=node('div');
+   cards.className='suite-cards';
+   resume.className='ns-home-actions ns-workspace-resume';
+   workspaceMenu.append(cards,resume);
    const backup=node('div');backup.className='ns-home-actions';
    if(nsSuiteSubscriptions.canWork(me)){
     backup.append(button('Local backup',()=>nsAccountBackup.open(access.pos)),button('Printer settings',()=>nsPrinting.open()),button('Dictionary',()=>nsSuiteDictionary.open()));
     if(!access.design)backup.append(button('Generate AI illustration',()=>nsSuiteArt.openDownload()));
    }
    nsSuitePayments.attach(backup,user,me.role==='admin');
-   home.append(cards,backup);
-   nsSuiteSubscriptions.attachHome(cards,backup,user,me);
+   home.append(workspaceMenu,backup);
+   nsSuiteSubscriptions.attachHome(workspaceMenu,backup,user,me);
    function card(kind,title,desc,fn) {
     const b=button('',fn);
     b.dataset.card=kind;
     b.append(node('strong',title),node('small',desc),node('span','Open workspace →'));
     cards.append(b);
    }
-   if(access.design)nsFreeDesign.menu(cards,studioViews,id=>tab(id),access.pos!=='none'?()=>tab('pos'):null);
-   else if(access.pos!=='none')card('pos','Point of Sale',stock()?'Billing, inventory and sales reports':'Billing, products and sales reports',()=>tab('pos'));
+   if(access.design){
+    card('design','Design Studio','Stickers, covers, artwork and other print designs',()=>tab('design-menu'));
+    resumeDesign=button('Resume Design Studio',()=>tab(lastView.design));
+    resume.append(resumeDesign);
+    resumeTool=button('Resume last design tool',()=>tab(lastView.design));
+    const actions=node('div'),tiles=node('div');
+    actions.className='ns-workspace-resume';
+    actions.append(button('← Home',()=>tab('home')),resumeTool);
+    designMenu.append(actions,node('h1','Design Studio'),node('p','Choose a design tool.'),tiles);
+    nsFreeDesign.menu(tiles,studioViews,id=>tab(id));
+   }
+   if(access.pos!=='none'){
+    card('pos','Point of Sale',stock()?'Billing, inventory and sales reports':'Billing, products and sales reports',()=>tab('pos'));
+    resumePOS=button('Resume Point of Sale',()=>tab('pos',lastView.pos));
+    resume.append(resumePOS);
+   }
    if(nsSuiteSubscriptions.canWork(me)&&!access.design&&access.pos==='none')home.append(node('p','Contact your administrator to enable a workspace.'));
    tab('home');
    el('app').classList.remove('hide');
