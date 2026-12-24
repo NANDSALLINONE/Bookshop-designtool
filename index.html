@@ -21,7 +21,81 @@ nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
 nav button.on{background:var(--ac);color:#fff}
 table{width:100%;border-collapse:collapse}td,th{padding:3px;text-align:left}td input{width:100%}
 #login{max-width:320px;margin:15vh auto}#login input{width:100%;margin-bottom:8px}
-#session-restore{margin:auto;width:min(390px,calc(100% - 24px));text-align:center}
+@media screen {
+ body:has(>#session-restore:not([hidden]))>.ns-credit {margin-top:0}
+ #session-restore {
+  width:min(420px,calc(100% - 24px));
+  min-height:0;
+  margin:auto;
+  padding:clamp(18px,5vh,36px) clamp(18px,6vw,36px);
+  overflow:auto;
+  text-align:center;
+  color:#f6f7ff;
+  background:radial-gradient(ellipse at 50% 0,#3b3265,transparent 72%),#18243b;
+  border:1px solid #556187;
+  border-radius:24px;
+  box-shadow:0 18px 48px #10172c40;
+ }
+ .session-emblem {
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:clamp(72px,18vh,108px);
+  aspect-ratio:1;
+  margin:0 auto 16px;
+  border-radius:50%;
+  background:#ffffff0f;
+  box-shadow:0 0 25px #a28aff2e;
+ }
+ .session-emblem img {
+  display:block;
+  width:64%;
+  height:64%;
+  object-fit:contain;
+  padding:7px;
+  border-radius:50%;
+  background:#fff;
+ }
+ .session-emblem::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  border:2px solid #b5a6f04d;
+  border-top-color:#e9c2ff;
+  border-right-color:#83e6e7;
+  border-radius:50%;
+ }
+ #session-restore h2 {margin:0;font-size:clamp(20px,5vw,26px);letter-spacing:-.02em}
+ #session-status {margin:9px 0 18px;color:#d9def1;line-height:1.45}
+ .session-progress {
+  width:min(184px,76%);
+  height:4px;
+  margin:0 auto;
+  overflow:hidden;
+  border-radius:999px;
+  background:#a0a9ce45;
+ }
+ .session-progress::before {
+  content:"";
+  display:block;
+  width:44%;
+  height:100%;
+  border-radius:inherit;
+  background:linear-gradient(90deg,#b19aff,#8aedeb);
+ }
+ #session-restore:not([hidden]):has(#session-retry[hidden]) .session-emblem::after {
+  animation:session-orbit 2.2s linear infinite;
+ }
+ #session-restore:not([hidden]):has(#session-retry[hidden]) .session-progress::before {
+  animation:session-sweep 1.7s ease-in-out infinite alternate;
+ }
+ #session-restore:has(#session-retry:not([hidden])) .session-progress {display:none}
+ #session-restore:has(#session-retry:not([hidden])) .session-emblem::after {border-color:#b5a6f04d}
+ #session-retry {color:#192238;background:#f6f4ff;border-color:#d9caff}
+ #session-retry:focus-visible {outline-color:#9de8ec}
+ @keyframes session-orbit {to{transform:rotate(360deg)}}
+ @keyframes session-sweep {to{transform:translateX(127%)}}
+}
 .pages{background:#888;padding:10px;overflow:auto}
 .page{background:#fff;position:relative;margin:0 auto 10px;box-shadow:0 2px 8px #0006;overflow:hidden}
 .stk{position:absolute;display:flex;flex-direction:column;justify-content:center;overflow:hidden;color:#000}
@@ -153,9 +227,14 @@ nav{background:var(--card);border:1px solid var(--bd);padding:8px;border-radius:
 /* ===== CONFIGURE ===== */
 const SUPABASE_URL='https://nfjoqborzobictlsmavr.supabase.co', SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5mam9xYm9yem9iaWN0bHNtYXZyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUzNjAwNjksImV4cCI6MjExMDkzNjA2OX0.pZW91np9iHXhoeAxDDvDJWlK6A78RBFwzwt5khodSF4';
 </script>
-<section id="session-restore" class="card" aria-label="Session status" hidden>
-<img class="lg" src="branding/ns-logo.png" alt="N&amp;S logo"><p id="session-status" role="status"></p>
-<button type="button" id="session-retry" hidden>Retry connection</button>
+<section id="session-restore" class="card" aria-labelledby="session-title" hidden>
+ <div class="session-emblem" aria-hidden="true">
+  <img src="branding/ns-logo.png" alt="" width="72" height="72">
+ </div>
+ <h2 id="session-title" lang="en">N&amp;S Business Suite</h2>
+ <p id="session-status" role="status" lang="en"></p>
+ <div class="session-progress" aria-hidden="true"></div>
+ <button type="button" id="session-retry" lang="en" hidden>Retry connection</button>
 </section>
 <div id="login" class="card hide"><img class="lg" src="branding/ns-logo.png" alt="N&amp;S logo"><h3>N&amp;S Business Suite</h3>
 <input id="em" type="email" aria-label="Email" autocomplete="username" placeholder="Email"><input id="pw" type="password" aria-label="Password" autocomplete="current-password" placeholder="Password">
