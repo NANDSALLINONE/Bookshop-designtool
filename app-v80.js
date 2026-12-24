@@ -425,7 +425,7 @@ function renderLists() {
         const product = d.product || 'name_sticker';
         return `<div class="dcard"><span class="tslot" data-id="${d.id}"></span><div class="dnm"><b>${esc(d.name)}</b><small><span>${PRODUCTS[d.product || 'name_sticker'] || d.product}</span> · <span>${d.is_public ? 'Public' : 'Personal'}</span>${adm ? ' · ' + esc(ownerMap[d.owner || ''] || '—') : ''}</small></div><div class="dbt">` +
             ($('t-'+product) ? `<button class="p" onclick="useLibraryDesign(${d.id})">Use template</button>` : '') +
-            `<button onclick="designPdf(${d.id})">PDF</button>` +
+            `<button onclick="designPdf(${d.id})">Save PDF</button>` +
             (d.builtin ? `<button onclick="editD(${d.id})">Customize copy</button>` : '') +
             (adm && !d.builtin ? `<button onclick="togPub(${d.id},${!d.is_public})">${d.is_public ? 'Make personal' : 'Make public'}</button>` : '') +
             (!d.builtin && (adm || (own && !d.is_public)) ? `<button onclick="editD(${d.id})">Edit</button>` : '') +
@@ -1358,6 +1358,12 @@ for (const id of ['pages','spages']) {
  function select(n){const pages=list();index=Math.max(0,Math.min(n,pages.length-1));tabs.replaceChildren();pages.forEach((p,i)=>{const b=document.createElement('button');b.type='button';b.textContent='Page '+(i+1);b.setAttribute('role','tab');b.setAttribute('aria-selected',String(i===index));b.tabIndex=i===index?0:-1;b.onclick=()=>select(i);tabs.append(b);});bar.querySelector('.page-count').textContent=pages.length?(index+1)+' / '+pages.length:'0 / 0';bar.querySelector('[data-z=prev]').disabled=index===0;bar.querySelector('[data-z=next]').disabled=index>=pages.length-1;layout();box.scrollTop=0;box.scrollLeft=0;}
  bar.addEventListener('click',e=>{const z=e.target.closest('[data-z]')?.dataset.z;if(!z)return;if(z==='prev'||z==='next'){select(index+(z==='next'?1:-1));return;}auto=z==='fit';if(z==='actual')scale=1;if(z==='in')scale+=.1;if(z==='out')scale-=.1;layout();});
  range.addEventListener('input',()=>{auto=false;scale=Number(range.value)/100;layout();});
+ nsDesignOutput.wheel(box,()=>list()[index],factor=>{auto=false;scale*=factor;layout();});
+ const save=document.createElement('button');
+ save.type='button';
+ save.textContent='Save PDF';
+ save.onclick=()=>id==='pages'?savePdf():savePdfShapes();
+ bar.append(save);
  new MutationObserver(()=>select(index)).observe(box,{childList:true});
  new ResizeObserver(layout).observe(box);select(0);
 }
