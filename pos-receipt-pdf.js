@@ -1,0 +1,170 @@
+window.nsPosReceiptPdf=(()=>{
+    const money=value=>Number(value??0).toFixed(2);
+    const dimensions={'80mm':[80,180],A5:[148,210],A4:[210,297]};
+    function discountText(line) {
+        if(Number(line.discount_percent)>0) return money(line.discount_percent)+'% off';
+        if(Number(line.discount_per_unit)>0) return money(line.discount_per_unit)+' off / unit';
+        return '';
+    }
+    function summary(sale,currency) {
+        const itemDiscount=sale.lines.reduce((sum,line)=>sum+Math.round(Number(line.discount_amount||0)*100),0)/100;
+        return [
+            ['Subtotal',money(Number(sale.total)+Number(sale.discount||0)+itemDiscount)],
+            ...(itemDiscount?[['Item discounts',money(itemDiscount)]]:[]),
+            ['Bill discount',money(sale.discount)],
+            ['Total',currency+' '+money(sale.total)],
+            [String(sale.payment||'Payment')+' received',money(sale.received)],
+            ['Balance',money(Number(sale.received)-Number(sale.total))]
+        ];
+    }
+    async function build(sale,shop) {
+        const config=sale.config||{};
+        const [pageWidth,pageHeight]=dimensions[Object.hasOwn(dimensions,config.paper)?config.paper:'80mm'];
+        const thermal=pageWidth===80;
+        const width=Math.round(pageWidth*96/25.4),height=Math.round(pageHeight*96/25.4);
+        const canvas=document.createElement('canvas');
+        const density=2;
+        canvas.width=width*density;
+        canvas.height=height*density;
+        const ctx=canvas.getContext('2d');
+        if(!ctx) throw Error('Could not prepare the receipt PDF.');
+        ctx.scale(density,density);
+        const accent=/^#[0-9a-f]{6}$/i.test(config.accent||'')?config.accent:'#563bd3';
+        const margin=thermal?14:36,right=width-margin,usable=right-margin;
+        const lineHeight=thermal?16:18, size=thermal?11:13;
+        const quantityX=margin+Math.round(usable*.59);
+        const priceX=margin+Math.round(usable*.79);
+        const descriptionWidth=quantityX-margin-(thermal?36:58);
+        const receiptNumber=String(config.prefix||'INV-')+String(sale.number??'');
+        const title=String(config.title||(thermal?'Receipt':'Invoice'));
+        const fontFamily='"Noto Sans Sinhala","Noto Sans Tamil",Arial,sans-serif';
+        if(document.fonts) {
+            const text=[shop,config.name,sale.customer,...sale.lines.map(line=>line.name)].join(' ');
+            await document.fonts.load(size+'px "Noto Sans Sinhala"',text).catch(()=>{});
+        }
+        let logo;
+        if(config.showLogo!==false&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(config.logo||'')) {
+            const image=new Image();
+            image.src=config.logo;
+            await image.decode().then(()=>{logo=image;}).catch(()=>{});
+        }
+        const pages=[];
+        let y;
+        function font(px=size,weight=400) {ctx.font=weight+' '+px+'px '+fontFamily;}
+        function text(value,x,baseline,maxWidth,align='left') {
+            ctx.textAlign=align;
+            ctx.fillText(String(value),x,baseline,maxWidth);
+        }
+        function wrap(value,maxWidth) {
+            const wrapped=[];
+            for(const paragraph of String(value??'').split(/\r?\n/)) {
+                let line='';
+                for(const word of paragraph.split(/\s+/).filter(Boolean)) {
+                    const combined=line?line+' '+word:word;
+                    if(line&&ctx.measureText(combined).width>maxWidth) {
+                        wrapped.push(line);
+                        line=word;
+                    } else line=combined;
+                }
+                wrapped.push(line);
+            }
+            return wrapped;
+        }
+        function rule() {
+            ctx.fillStyle='#d0d5df';
+            ctx.fillRect(margin,y,right-margin,1);
+            ctx.fillStyle='#19263d';
+            y+=8;
+        }
+        function pageHeader(first,table) {
+            ctx.fillStyle='#fff';
+            ctx.fillRect(0,0,width,height);
+            ctx.fillStyle=accent;
+            ctx.fillRect(margin,margin,usable,3);
+            ctx.fillStyle='#19263d';
+            y=margin+25;
+            if(first&&logo) {
+                const scale=Math.min((thermal?130:170)/logo.naturalWidth,52/logo.naturalHeight,1);
+                ctx.drawImage(logo,margin,y-10,logo.naturalWidth*scale,logo.naturalHeight*scale);
+                y+=logo.naturalHeight*scale+7;
+            }
+            font(thermal?16:22,700);
+            text(config.name||shop||'Business',margin,y,usable);
+            y+=lineHeight+3;
+            font(size,700);
+            text(title+'  '+receiptNumber,margin,y,usable);
+            y+=lineHeight;
+            font();
+            if(first) {
+                for(const value of [config.address,config.phone,new Date(sale.created_at).toLocaleString(),
+                    'Bill to: '+(sale.customer||'Walk-in customer')]) {
+                    if(!value) continue;
+                    for(const line of wrap(value,usable)) {
+                        text(line,margin,y,usable);
+                        y+=lineHeight;
+                    }
+                }
+            }
+            rule();
+            if(table) {
+                font(size,700);
+                text('Description',margin,y,descriptionWidth);
+                text('Qty',quantityX,y,34,'right');
+                text('Price',priceX,y,usable*.18,'right');
+                text('Total',right,y,usable*.19,'right');
+                y+=6;
+                rule();
+                y+=lineHeight-3;
+                font();
+            }
+        }
+        async function capturePage() {
+            const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.93));
+            if(!jpeg) throw Error('Could not render the receipt PDF.');
+            pages.push({data:new Uint8Array(await jpeg.arrayBuffer()),w:canvas.width,h:canvas.height});
+        }
+        async function ensureSpace(needed,table=false) {
+            if(y+needed<=height-margin) return;
+            await capturePage();
+            pageHeader(false,table);
+        }
+        pageHeader(true,true);
+        for(const item of sale.lines) {
+            const details=discountText(item);
+            const lines=wrap(item.name,descriptionWidth);
+            if(details) lines.push(...wrap(details,descriptionWidth));
+            await ensureSpace(lineHeight*2,true);
+            text(item.qty,quantityX,y,36,'right');
+            text(money(item.price),priceX,y,usable*.18,'right');
+            text(money(item.amount),right,y,usable*.19,'right');
+            for(const line of lines) {
+                await ensureSpace(lineHeight,true);
+                text(line,margin,y,descriptionWidth);
+                y+=lineHeight;
+            }
+        }
+        await ensureSpace(7*lineHeight);
+        rule();
+        for(const [label,value] of summary(sale,config.currency||'LKR')) {
+            font(size,label==='Total'?700:400);
+            text(label,margin,y,usable*.54);
+            text(value,right,y,usable*.45,'right');
+            y+=lineHeight;
+        }
+        font();
+        const notes=sale.config?.ns_bill_details||{};
+        for(const value of [notes.warranty&&'Warranty: '+notes.warranty,notes.remark&&'Remarks: '+notes.remark,config.footer]) {
+            if(!value) continue;
+            y+=6;
+            for(const line of wrap(value,usable)) {
+                await ensureSpace(lineHeight);
+                text(line,margin,y,usable);
+                y+=lineHeight;
+            }
+        }
+        await capturePage();
+        const filename=receiptNumber.replace(/[^a-z0-9_-]/gi,'-').slice(0,80)||'receipt';
+        return new File([makePdf(pages,pageWidth,pageHeight)],filename+'.pdf',{type:'application/pdf'});
+    }
+    return {build,discountText,summary};
+})();
