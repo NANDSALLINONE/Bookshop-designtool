@@ -22,7 +22,7 @@ window.nsPosCredit=(()=>{
         const paid=cents(sale.received)+payments.reduce((sum,entry)=>sum+cents(entry.amount),0);
         const returns=sale.config?.ns_returns||[];
         const creditApplied=returns.reduce((sum,entry)=>sum+cents(entry.credit_applied),0);
-        const refundPayable=returns.reduce((sum,entry)=>sum+cents(entry.cash_refund),0);
+        const refundPayable=returns.reduce((sum,entry)=>sum+(entry.refund_status==='paid'?0:cents(entry.cash_refund)),0);
         return {paid:paid/100,creditApplied:creditApplied/100,refundPayable:refundPayable/100,
             outstanding:Math.max(0,cents(sale.total)-paid-creditApplied)/100};
     }
@@ -83,8 +83,8 @@ window.nsPosCredit=(()=>{
         dialog.showModal();
     }
 
-    function historyDialog(sale,currency) {
-        const {table}=window.nsPosTools;
+    function historyDialog(sale,currency,refresh) {
+        const {table,refundMethodLabel,refundPaymentDialog}=window.nsPosTools;
         const dialog=element('dialog',undefined,'pos-dialog ns-pos-dialog');
         const title='Credit history · Invoice '+sale.number;
         dialog.setAttribute('aria-label',title);
@@ -94,13 +94,18 @@ window.nsPosCredit=(()=>{
         ]);
         const returns=(sale.config?.ns_returns||[]).map(entry=>[
             clock.format(new Date(entry.created_at)),currency+' '+money(entry.credit_applied),
-            currency+' '+money(entry.cash_refund)
+            currency+' '+money(entry.cash_refund),refundMethodLabel(entry),
+            entry.refund_paid_at?clock.format(new Date(entry.refund_paid_at)):'',
+            entry.refund_status==='pending'?action('Pay refund',()=>refundPaymentDialog(sale,entry,currency,async()=>{
+                dialog.close();
+                await refresh();
+            })):null
         ]);
         dialog.append(element('h2',title),element('p',sale.customer+' · '+contact(sale)),
             element('p','Initial payment: '+currency+' '+money(sale.received)),
             element('p','Outstanding: '+currency+' '+money(balances.outstanding)),
             element('h3','Credit payments'),table(['Date','Method','Amount','Reference or note'],payments),
-            element('h3','Returns'),table(['Date','Credit applied','Refund payable'],returns),
+            element('h3','Returns'),table(['Return date','Credit applied','Refund amount','Refund method / status','Paid at',''],returns),
             action('Close',()=>dialog.close()));
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         document.body.append(dialog);
@@ -119,7 +124,7 @@ window.nsPosCredit=(()=>{
             for(let i=4;i<values.length;i++) values[i]=money(values[i]);
             const buttons=element('div',undefined,'pos-action-group');
             if(amounts(sale).outstanding) buttons.append(action('Record payment',()=>paymentDialog(sale,currency,load)));
-            buttons.append(action('History',()=>historyDialog(sale,currency)));
+            buttons.append(action('History',()=>historyDialog(sale,currency,load)));
             return [...values,buttons];
         },'No matching credit invoices.');
         function update() {
