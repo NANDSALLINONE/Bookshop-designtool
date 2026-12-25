@@ -8,7 +8,7 @@ function input(label,value='',type='text'){const l=node('label',label),i=node('i
 const posSections=()=>[['dashboard','◫ Dashboard'],['billing','▣ Billing'],['drawer','Cash Drawer'],['items','◇ Products & services'],...(stock()?[['stock','▤ Inventory']]:[]),['labels','Price labels'],['credit','Credit sales'],['reports','▥ Reports'],['settings','⚙ Settings']];
 function show(t,labelOptions){current=t;rememberWorkspace('pos', t);root.replaceChildren();const bar=node('div');bar.className='pos-bar';bar.setAttribute('role','navigation');bar.setAttribute('aria-label','Point of Sale');for(const [k,v] of posSections()){const b=button(v,()=>show(k));b.classList.toggle('on',k===t);if(k===t)b.setAttribute('aria-current','page');if(k==='billing'){b.textContent=v+' · F8';b.title='Open POS Billing (F8)';b.setAttribute('aria-keyshortcuts','F8');}bar.append(b)};root.append(bar);
 const shortcuts=node('div');shortcuts.className='pos-shortcuts';shortcuts.setAttribute('aria-label','Point of Sale keyboard shortcuts');
-for(const [key,label] of [['F2','Complete sale & print'],['F8','Open billing'],['F9','Print last saved bill']]) {
+for(const [key,label] of [['Ctrl+Enter','Exact payment'],['F2','Complete sale & print'],['F8','Open billing'],['F9','Print last saved bill']]) {
     const hint=node('span');hint.append(node('kbd',key),document.createTextNode(label));shortcuts.append(hint);
 }
 root.append(shortcuts);const body=node('div');body.className='pos-body';root.append(body);if(t==='billing')billing(body);if(t==='drawer'){const panel=node('section');panel.className='pos-panel pos-cash-drawer';body.append(panel);nsPosDrawer.render(panel,cfg.currency||'LKR');}if(t==='items')catalog(body);if(t==='credit')nsPosCredit.render(body,{
@@ -82,7 +82,7 @@ for(const [label,key] of [['All items',''],...nsPosTools.categoryChoices(activeI
     tiles.replaceChildren();
     const shown=term?activeItems.filter(item=>nsPosTools.matchItem(item,term,''))
         :category?activeItems.filter(item=>nsPosTools.categoryKey(item.category)===category):frequentProducts;
-    for(const i of shown){const b=button('',()=>addToBill(i));b.append(node('span',i.tracked?'▣':'◇'),node('strong',i.name),node('em',(cfg.currency||'LKR')+' '+money(i.price)));if(stock()&&i.tracked)b.append(node('small','Stock '+i.qty));tiles.append(b)}if(!tiles.children.length)tiles.append(node('p','No matching products. Add products in Products & services, or use Custom item / service.'))}s.oninput=filter;s.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'){const i=items.find(i=>i.active&&i.barcode&&i.barcode===s.value.trim());if(i){e.preventDefault();addToBill(i);s.select()}}};filter();left.append(button('Custom item / service',async()=>{const name=await nsAsk('Description');if(!name?.trim())return;const p=await nsAsk('Unit price','','number');if(p===null)return;if(!p.trim()||!Number.isFinite(+p)||+p<0)throw Error('Invalid price');addToBill({name:name.trim(),price:+p})}));right.append(node('h2','Current bill'));const list=node('div');right.append(list);const [dl,d]=input('Bill discount',discount,'number'),[rl,r]=input('Amount received',received,'number'),[cl,c]=input('Customer name (optional)',customer),[phoneLabel,phone]=input('Contact number (optional)',customerPhone,'tel');const pay=node('select');for(const x of ['Cash','Card','Bank','Credit']){const o=node('option',x);o.value=x;pay.append(o)}pay.value=payment;const total=node('h2'),change=node('p');total.className='pos-total';const lineTotals=new Map();
+    for(const i of shown){const b=button('',()=>addToBill(i));b.append(node('span',i.tracked?'▣':'◇'),node('strong',i.name),node('em',(cfg.currency||'LKR')+' '+money(i.price)));if(stock()&&i.tracked)b.append(node('small','Stock '+i.qty));tiles.append(b)}if(!tiles.children.length)tiles.append(node('p','No matching products. Add products in Products & services, or use Custom item / service.'))}s.oninput=filter;s.onkeydown=e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey){const i=items.find(i=>i.active&&i.barcode&&i.barcode===s.value.trim());if(i){e.preventDefault();addToBill(i);s.select()}}};filter();left.append(button('Custom item / service',async()=>{const name=await nsAsk('Description');if(!name?.trim())return;const p=await nsAsk('Unit price','','number');if(p===null)return;if(!p.trim()||!Number.isFinite(+p)||+p<0)throw Error('Invalid price');addToBill({name:name.trim(),price:+p})}));right.append(node('h2','Current bill'));const list=node('div');right.append(list);const [dl,d]=input('Bill discount',discount,'number'),[rl,r]=input('Amount received',received,'number'),[cl,c]=input('Customer name (optional)',customer),[phoneLabel,phone]=input('Contact number (optional)',customerPhone,'tel');const pay=node('select');for(const x of ['Cash','Card','Bank','Credit']){const o=node('option',x);o.value=x;pay.append(o)}pay.value=payment;const total=node('h2'),change=node('p');total.className='pos-total';const lineTotals=new Map();
 const validation=node('p');
 validation.setAttribute('role','status');
 c.maxLength=200;
@@ -269,13 +269,15 @@ const printLast=button('Print last bill · F9',printLastBill);
 printLast.setAttribute('aria-keyshortcuts','F9');
 saleActions.append(printLast);
 if(lastReceipt) saleActions.append(button('Last bill options',()=>receiptActions(lastReceipt)));
-const exactPayment=button('Exact payment',()=>{
+const exactPayment=button('Exact payment · Ctrl+Enter',()=>{
     const values=totals(), issue=billIssue(values);
     if(issue) throw Error(issue);
     received=money(values.due/100);
     r.value=received;
     calc();
 });
+exactPayment.id='pos-exact-payment';
+exactPayment.setAttribute('aria-keyshortcuts','Control+Enter');
 right.append(itemSummary,dl,cl,phoneLabel,customerSuggestions,pay,rl,optional,validation,total,change,exactPayment,saleActions);
 calc();
 }
@@ -777,15 +779,17 @@ init=function() {
  return initializing;
 };
 document.addEventListener('keydown',event=>{
-    if(!['F2','F8','F9'].includes(event.key)||event.repeat||event.defaultPrevented||event.isComposing||
-        event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!initialized||
+    const exact=event.key==='Enter'&&event.ctrlKey;
+    const functionKey=['F2','F8','F9'].includes(event.key)&&!event.ctrlKey;
+    if(!(exact||functionKey)||event.repeat||event.defaultPrevented||event.isComposing||event.keyCode===229||
+        event.altKey||event.metaKey||event.shiftKey||!initialized||
         access.pos==='none'||!nsSuiteSubscriptions.canWork(me)||document.querySelector('dialog[open]')) return;
-    if(event.key==='F2') {
+    if(exact||event.key==='F2') {
         if(workspace!=='pos'||current!=='billing'||!loadedPOS||busy||!cart.length)return;
-        const complete=el('pos-complete-sale');
-        if(!complete||complete.disabled)return;
+        const action=el(exact?'pos-exact-payment':'pos-complete-sale');
+        if(!action||action.hidden||action.disabled)return;
         event.preventDefault();
-        complete.click();
+        action.click();
         return;
     }
     if(event.key==='F9') {
