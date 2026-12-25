@@ -241,9 +241,11 @@ window.nsPosReports = (() => {
             const isSales=type==='sales';
             const entries=isSales?sales:returns;
             return rowSet(isSales?['Invoice','Date','Total','Payment']:
-                ['Original invoice','Date','Return total','Payment','Applied to credit','Refund payable'],
+                ['Original invoice','Date','Return total','Original payment','Applied to credit','Refund amount','Refund method / status','Paid at'],
                 entries.map(entry=>[entry.number,clock.format(new Date(entry.created_at)),Number(entry.total),entry.payment,
-                    ...(isSales?[]:[entry.credit_applied==null?'':Number(entry.credit_applied),Number(entry.cash_refund??entry.total)])]),
+                    ...(isSales?[]:[entry.credit_applied==null?'':Number(entry.credit_applied),Number(entry.cash_refund??entry.total),
+                        window.nsPosTools.refundMethodLabel(entry),
+                        entry.refund_paid_at?clock.format(new Date(entry.refund_paid_at)):''])]),
                 isSales?[2]:[2,4,5],{entries});
         }
         if(type==='catalog') return rowSet([...productColumns,'Selling price','Current unit cost','Status'],

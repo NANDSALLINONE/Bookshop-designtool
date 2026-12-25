@@ -12,7 +12,7 @@ window.nsPosDrawer=(()=>{
     ]);
 
     function balances(data) {
-        const income=minor(data.cash_sales)+minor(data.cash_credit_payments)-minor(data.cash_returns);
+        const income=minor(data.cash_sales)+minor(data.cash_credit_payments)-minor(data.cash_returns)-minor(data.cash_credit_refunds);
         const remaining=income-minor(data.cost_set_aside)-minor(data.expenses);
         const net=income+minor(data.cash_in)-minor(data.cash_out)-minor(data.expenses);
         const expected=data.opening==null?null:minor(data.opening)+net;
@@ -158,6 +158,7 @@ window.nsPosDrawer=(()=>{
                 ['Cash sales after change',money(data.cash_sales,currency)],
                 ['Credit payments received in cash',money(data.cash_credit_payments,currency)],
                 ['Cash sale returns',money(-Number(data.cash_returns),currency)],
+                ['Credit refunds paid in cash',money(-Number(data.cash_credit_refunds||0),currency)],
                 ['Cash added',money(data.cash_in,currency)],
                 ['Cash removed',money(-Number(data.cash_removed_other??data.cash_out),currency)],
                 ['Cost set aside',money(-Number(data.cost_set_aside||0),currency)],
@@ -204,9 +205,13 @@ window.nsPosDrawer=(()=>{
                 'Some recorded costs are missing ('+missing+' cash sale or return lines, '+missingCredit+' credit invoices).'));
             output.replaceChildren(overview(data,values),group,costPanel,element('h3','Cash activity'),body,
                 element('h3','Daily cash ledger'),ledger,note);
-            if(Number(data.credit_deposits)||Number(data.credit_refunds)) {
-                output.append(element('p','Credit deposits '+money(data.credit_deposits,currency)+' and credit refunds payable '+
-                    money(data.credit_refunds,currency)+' have no recorded tender. Add a cash movement only if cash moved.'));
+            if(Number(data.credit_deposits)) {
+                output.append(element('p','Credit deposits with no recorded tender: '+money(data.credit_deposits,currency)+
+                    '. Record a cash movement if cash changed hands.'));
+            }
+            if(Number(data.credit_refunds)) {
+                output.append(element('p','Refunds on this day’s credit returns without a recorded payout: '+
+                    money(data.credit_refunds,currency)+'. Open the return history to check the payment status.'));
             }
             if(data.recent.length) {
                 const list=element('div',undefined,'pos-table-scroll');

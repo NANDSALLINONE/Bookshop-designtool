@@ -318,6 +318,33 @@ window.nsPosTools = (() => {
         }
     }
 
+    const refundMethods=[['Cash','Cash'],['Card','Card'],['Bank','Bank']];
+    function refundMethodLabel(receipt) {
+        if(Number(receipt.cash_refund)<=0||receipt.credit_applied==null) return '—';
+        if(receipt.refund_status==='paid') return receipt.refund_method;
+        return receipt.refund_status==='pending'?'Pending':'Payment unrecorded';
+    }
+
+    function refundPaymentDialog(sale,receipt,currency,afterPayment,preferredMethod='') {
+        const method=select([['Choose method',''],...refundMethods]);
+        method.required=true;
+        method.value=preferredMethod;
+        const {dialog,content,submit}=formDialog('Pay refund · Invoice '+sale.number,async()=>{
+            const paid=errorIf(await sb.rpc('pos_record_credit_refund',{
+                p_sale:sale.id,p_return:receipt.id,p_method:method.value
+            }));
+            nsNotify('Refund payment recorded via '+paid.refund_method+'.');
+            try { await afterPayment(paid); }
+            catch { nsNotify('Refund payment was saved. Refresh POS to see the updated return.'); }
+        });
+        submit.textContent='Confirm refund paid';
+        content.append(element('p','Refund to customer: '+currency+' '+Number(receipt.cash_refund).toFixed(2)),
+            field('Refund method',method),
+            element('p','Confirm after you have issued the refund. Cash deducts from the drawer on the payment date.'));
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
     function printReturn(receipt,currency) {
         const content=element('div');
         content.append(element('p','Original invoice '+receipt.number+' · '+new Date(receipt.created_at).toLocaleString()),
@@ -327,8 +354,11 @@ window.nsPosTools = (() => {
             element('p','Original payment method: '+receipt.payment));
         if(receipt.credit_applied!=null) content.append(
             element('p','Applied to credit: '+currency+' '+Number(receipt.credit_applied).toFixed(2)),
-            element('p','Refund payable: '+currency+' '+Number(receipt.cash_refund).toFixed(2))
+            element('p',(receipt.refund_status==='paid'?'Refund paid via '+receipt.refund_method:'Refund payable')+
+                ': '+currency+' '+Number(receipt.cash_refund).toFixed(2))
         );
+        if(receipt.refund_paid_at) content.append(element('p','Paid at: '+new Date(receipt.refund_paid_at)
+            .toLocaleString('en-LK',{timeZone:'Asia/Colombo'})));
         if(receipt.remark) content.append(element('p','Remarks: '+receipt.remark));
         printDocument('Return receipt',content);
     }
@@ -339,7 +369,9 @@ window.nsPosTools = (() => {
             Number(line.qty)-existing.flatMap(receipt=>receipt.lines)
                 .filter(row=>row.line===index).reduce((sum,row)=>sum+Number(row.qty),0)
         ))/1000));
-        if(!remaining.some(qty=>qty>0)) throw Error('All items on this invoice have already been returned.');
+        const canReturn=remaining.some(qty=>qty>0);
+        const isCredit=sale.payment==='Credit';
+        const method=select([['Pay later',''],...refundMethods]);
         const remark=element('textarea');
         remark.maxLength=1000;
         remark.rows=2;
@@ -354,30 +386,61 @@ window.nsPosTools = (() => {
         const {dialog,content,submit}=formDialog('Return items · Invoice '+sale.number,async()=>{
             const lines=controls.map((input,line)=>({line,qty:Number(input.value)})).filter(entry=>entry.qty>0);
             if(!lines.length) throw Error('Enter the quantity to return.');
-            const receipt=errorIf(await sb.rpc('pos_record_return',{
-                p_id:returnId,p_sale:sale.id,p_lines:lines,p_remark:remark.value.trim()
-            }));
+            const args={p_id:returnId,p_sale:sale.id,p_lines:lines,p_remark:remark.value.trim()};
+            const receipt=errorIf(await sb.rpc(isCredit?'pos_record_credit_return':'pos_record_return',args));
             if(receipt.credit_applied!=null) {
+                const refundLabel=receipt.refund_status==='paid'?'Refund paid via '+receipt.refund_method:'Refund payable';
                 nsNotify('Return recorded. Credit reduced by '+currency+' '+Number(receipt.credit_applied).toFixed(2)+
-                    '. Refund payable: '+currency+' '+Number(receipt.cash_refund).toFixed(2)+'.');
+                    '. '+refundLabel+': '+currency+' '+Number(receipt.cash_refund).toFixed(2)+'.');
             } else {
                 nsNotify('Return recorded. Refund amount: '+currency+' '+Number(receipt.total).toFixed(2)+'. Issue the refund using your payment method.');
             }
-            printReturn(receipt,currency);
+            if(receipt.refund_status==='pending'&&method.value) {
+                refundPaymentDialog(sale,receipt,currency,async paid=>{
+                    printReturn(paid,currency);
+                    await reload();
+                },method.value);
+            } else printReturn(receipt,currency);
             try { await reload(); } catch(error) { nsNotify('The return was saved. Refresh POS to see the updated stock.'); }
         });
-        submit.textContent='Record return & print';
+        function updateSubmit() {
+            submit.textContent=isCredit&&method.value?'Record return & review refund':'Record return & print';
+        }
+        method.onchange=updateSubmit;
+        updateSubmit();
         const listing=element('div',undefined,'pos-table-scroll');
         listing.append(table(['Product','Sold','Available to return','Return quantity'],sale.lines.map((line,index)=>[
             line.name,line.qty,remaining[index],controls[index]
         ])));
-        content.append(element('p','Tracked products are added back to stock. Discounts from the original bill are included in the refund amount.'),
-            listing,field('Return remarks (optional)',remark));
+        if(canReturn) {
+            content.append(element('p','Tracked products are added back to stock. Discounts from the original bill are included in the refund amount.'),
+                listing,field('Return remarks (optional)',remark));
+            if(isCredit) content.append(field('Refund method for any amount due to the customer',method),
+                element('small','The return reduces unpaid credit first. Review the exact refund amount, then confirm once you have paid it.'));
+        } else {
+            submit.hidden=true;
+            content.append(element('p','All items on this invoice have been returned.'));
+        }
         if(existing.length) {
-            const receipts=element('div',undefined,'pos-action-group');
-            existing.forEach(receipt=>receipts.append(action('Reprint return · '+new Date(receipt.created_at).toLocaleDateString(),
-                ()=>printReturn(receipt,currency))));
-            content.append(receipts);
+            content.append(element('h3','Return history'));
+            for(let receipt of existing) {
+                const row=element('div',undefined,'pos-action-group');
+                const paymentStatus=element('span',refundMethodLabel(receipt));
+                row.append(action('Reprint return · '+new Date(receipt.created_at).toLocaleDateString(),
+                    ()=>printReturn(receipt,currency)));
+                if(isCredit&&Number(receipt.cash_refund)>0) row.append(paymentStatus);
+                if(receipt.refund_status==='pending') {
+                    const pay=action('Pay refund · '+currency+' '+Number(receipt.cash_refund).toFixed(2),()=>
+                        refundPaymentDialog(sale,receipt,currency,async paid=>{
+                            receipt=paid;
+                            paymentStatus.textContent=refundMethodLabel(paid);
+                            pay.remove();
+                            await reload();
+                        }));
+                    row.append(pay);
+                }
+                content.append(row);
+            }
         }
         document.body.append(dialog);dialog.showModal();
     }
@@ -396,5 +459,5 @@ window.nsPosTools = (() => {
     }
 
     return {element,action,field,select,categoryKey,categoryChoices,matchItem,pagedTable,
-        errorIf,missing,table,printDocument,csvFile,formDialog,inventory,returnSale,findReturn,printReturn};
+        errorIf,missing,table,printDocument,csvFile,formDialog,inventory,returnSale,findReturn,printReturn,refundMethodLabel,refundPaymentDialog};
 })();
