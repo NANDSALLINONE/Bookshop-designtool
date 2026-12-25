@@ -17,8 +17,9 @@ window.nsPosDrawer=(()=>{
         const net=income+minor(data.cash_in)-minor(data.cash_out)-minor(data.expenses);
         const expected=data.opening==null?null:minor(data.opening)+net;
         const difference=expected==null||data.counted==null?null:minor(data.counted)-expected;
+        const netCost=minor(data.net_cash_cost??data.cash_sale_cost);
         return {income:income/100,remaining:remaining/100,
-            suggestedCost:Math.max(0,minor(data.cash_sale_cost)-minor(data.cost_set_aside))/100,
+            netCost:netCost/100,suggestedCost:Math.max(0,netCost-minor(data.cost_set_aside))/100,
             net:net/100,expected:expected==null?null:expected/100,difference:difference==null?null:difference/100};
     }
 
@@ -60,7 +61,7 @@ window.nsPosDrawer=(()=>{
         if(initialKind==='closed') content.append(element('p',
             'Count the cash left in the drawer after all withdrawals. This amount becomes the next day’s opening cash.'));
         if(initialKind==='cost_set_aside') content.append(element('p',
-            'Enter the cash you physically took out to set aside for stock costs. The suggested amount uses recorded costs from net cash sales.'));
+            'Enter the cash you physically took out to set aside for stock costs. The suggestion uses saved invoice costs for cash sales and cash credit payments, with return adjustments.'));
         if(!fixed) content.append(field('Entry type',kind));
         content.append(field(initialKind==='closed'?'Actual cash left in drawer':'Amount',amount),noteField);
         document.body.append(dialog);
@@ -104,10 +105,13 @@ window.nsPosDrawer=(()=>{
         activeDay.value=initialDay||today;
         activeDay.max=today;
         const status=element('p');status.setAttribute('role','status');
-        const output=element('div');
+        const output=element('div',undefined,'drawer-output');
+        output.setAttribute('aria-busy','false');
         const filters=element('div',undefined,'pos-filters');
         filters.append(field('Drawer date (Sri Lanka time)',activeDay),action('Refresh drawer',load));
-        root.append(element('h1','Cash Drawer'),filters,status,output);
+        const header=element('header',undefined,'drawer-header');
+        header.append(element('h1','Cash Drawer'),filters);
+        root.append(header,status,output);
         activeDay.onchange=load;
         let sequence=0;
 
@@ -115,23 +119,24 @@ window.nsPosDrawer=(()=>{
             const panel=element('section',undefined,'drawer-overview');
             const heading=element('h2','Daily cash overview');
             const group=element('div',undefined,'drawer-figures');
-            const hasOpening=data.opening!=null;
             const tiles=[
+                ['Expected drawer cash',values.expected,'primary'],
                 ['Cash income after returns',values.income,'income'],
+                ['Cash credit repayments',Number(data.cash_credit_payments||0),'credit'],
                 ['Cash expenses',Number(data.expenses||0),'expenses'],
                 ['Cost set aside',Number(data.cost_set_aside||0),'cost'],
                 ['Income left after cost and expenses',values.remaining,'remaining'],
                 ['Opening balance',data.opening,'balance'],
-                ['Expected drawer cash',hasOpening?values.expected:null,'balance'],
                 ['Recorded closing balance',data.closed_balance,'balance']
             ];
-            const scale=Math.max(1,...tiles.slice(0,3).map(([,amount])=>Math.abs(amount)));
-            for(const [index,[label,amount,kind]] of tiles.entries()) {
+            const activityKinds=['income','credit','expenses','cost'];
+            const scale=Math.max(1,...tiles.filter(([, ,kind])=>activityKinds.includes(kind)).map(([,amount])=>Math.abs(amount)));
+            for(const [label,amount,kind] of tiles) {
                 const card=element('div',undefined,'drawer-figure');
                 card.dataset.kind=kind;
                 card.append(element('span',label),
                     element('strong',amount==null?'—':money(amount,currency)));
-                if(index<3) {
+                if(activityKinds.includes(kind)) {
                     const track=element('div',undefined,'drawer-track');
                     const bar=element('div');
                     track.setAttribute('aria-hidden','true');
@@ -170,7 +175,7 @@ window.nsPosDrawer=(()=>{
                 group.append(action(label,()=>entryDialog(day,kind,data,load)));
             }
             group.append(action('View all entries',()=>viewDayEntries(day,currency)));
-            const note=element('p','Card, bank, unpaid credit and catalog cost stay out of this balance. Record an expense here only if it was paid from this drawer.');
+            const note=element('p','Record expenses and cost set-asides when cash physically leaves this drawer. Credit payments marked Card or Bank are excluded from drawer cash.');
             const body=element('div',undefined,'pos-table-scroll');
             body.append(figures);
             const ledger=element('div',undefined,'pos-table-scroll');
@@ -180,10 +185,25 @@ window.nsPosDrawer=(()=>{
                 ['Cash expenses',money(-Number(data.expenses),currency)],
                 ['Income remaining after cost and expenses',money(values.remaining,currency)]
             ]));
-            const costNote=element('p','Suggested cost still to set aside: '+money(values.suggestedCost,currency)+
-                ' from recorded cash-sale costs after returns.'+
-                (Number(data.missing_cash_cost)?' '+data.missing_cash_cost+' cash sale or return line(s) have no saved cost.':''));
-            output.replaceChildren(overview(data,values),group,body,element('h3','Daily cash ledger'),ledger,costNote,note);
+            const costPanel=element('section',undefined,'drawer-cost-panel');
+            costPanel.append(element('h3','Cost to set aside'),element('strong',money(values.suggestedCost,currency)));
+            if(data.net_cash_cost!=null) {
+                const detail=element('div',undefined,'pos-table-scroll');
+                detail.append(table(['Invoice cost breakdown','Amount'],[
+                    ['Cash sale cost before returns',money(Number(data.cash_sale_cost)+Number(data.cash_return_cost),currency)],
+                    ['Cash sale returns',money(-Number(data.cash_return_cost),currency)],
+                    ['Cost covered by cash credit payments',money(data.credit_payment_cost,currency)],
+                    ['Credit return cost adjustment',money(data.credit_return_cost_adjustment,currency)],
+                    ['Net cost for the day',money(values.netCost,currency)]
+                ]));
+                costPanel.append(detail);
+            }
+            const missing=Number(data.missing_cash_cost)||0;
+            const missingCredit=Number(data.credit_invoices_missing_cost)||0;
+            if(missing||missingCredit) costPanel.append(element('p',
+                'Some recorded costs are missing ('+missing+' cash sale or return lines, '+missingCredit+' credit invoices).'));
+            output.replaceChildren(overview(data,values),group,costPanel,element('h3','Cash activity'),body,
+                element('h3','Daily cash ledger'),ledger,note);
             if(Number(data.credit_deposits)||Number(data.credit_refunds)) {
                 output.append(element('p','Credit deposits '+money(data.credit_deposits,currency)+' and credit refunds payable '+
                     money(data.credit_refunds,currency)+' have no recorded tender. Add a cash movement only if cash moved.'));
@@ -201,11 +221,13 @@ window.nsPosDrawer=(()=>{
             const ticket=++sequence;
             const day=activeDay.value;
             output.replaceChildren();
+            output.setAttribute('aria-busy','false');
             if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>today) {
                 status.textContent='Select a valid drawer date.';
                 return;
             }
             status.textContent='Loading cash drawer…';
+            output.setAttribute('aria-busy','true');
             try {
                 const data=errorIf(await sb.rpc('pos_cash_drawer_snapshot',{p_day:day}));
                 if(ticket!==sequence||!root.isConnected) return;
@@ -214,6 +236,8 @@ window.nsPosDrawer=(()=>{
                 status.textContent='';
             } catch(error) {
                 if(ticket===sequence&&root.isConnected) status.textContent=error.message;
+            } finally {
+                if(ticket===sequence)output.setAttribute('aria-busy','false');
             }
         }
         return load();
