@@ -226,6 +226,10 @@ window.nsPosReports = (() => {
     };
     const categoryName=item=>String(item.category??'').trim()||'Uncategorized';
     const numeric=value=>value==null?'':Number(value);
+    function stockValueInCents(qty,unitPrice) {
+        const cents=Math.abs(qty)*minor(unitPrice);
+        return Math.sign(qty)*Math.round(cents+Number.EPSILON*cents);
+    }
 
     function reportContent(type,items,sales,returns,stockMoves,filters) {
         const itemById=new Map(items.map(item=>[String(item.id),item]));
@@ -250,11 +254,28 @@ window.nsPosReports = (() => {
         }
         if(type==='catalog') return rowSet([...productColumns,'Selling price','Current unit cost','Status'],
             items.filter(itemMatches).map(item=>[...fields(item),numeric(item.price),numeric(item.unit_cost),item.active?'Active':'Inactive']),[3,4]);
-        if(type==='stock') return rowSet([...productColumns,'Quantity on hand','Unit cost','Known stock value','Status'],
-            items.filter(item=>item.tracked&&stockStates[filters.stockStatus](item)&&itemMatches(item)).map(item=>[
-                ...fields(item),Number(item.qty),numeric(item.unit_cost),
-                item.unit_cost==null?'':Number(item.qty)*Number(item.unit_cost),item.active?'Active':'Inactive'
-            ]),[4,5],{note:'Stock on hand reflects current quantities. Values use each product’s recorded unit cost.'});
+        if(type==='stock') {
+            const matched=items.filter(item=>item.tracked&&stockStates[filters.stockStatus](item)&&itemMatches(item));
+            let costTotal=0,sellingTotal=0,missingCost=0;
+            const rows=matched.map(item=>{
+                const qty=Number(item.qty), unitCost=numeric(item.unit_cost), price=Number(item.price);
+                const costValue=unitCost===''?null:stockValueInCents(qty,unitCost);
+                const sellingValue=stockValueInCents(qty,price);
+                if(costValue===null&&qty!==0)missingCost++;
+                costTotal+=costValue??0;
+                sellingTotal+=sellingValue;
+                return [...fields(item),qty,unitCost,costValue===null?'':costValue/100,
+                    price,sellingValue/100,item.active?'Active':'Inactive'];
+            });
+            const note=missingCost?missingCost+' item(s) with stock have no recorded unit cost. Their selling value is included.':
+                'Stock values use current quantities, recorded unit costs and catalog selling prices.';
+            return rowSet([...productColumns,'Quantity on hand','Unit cost','Stock cost value',
+                'Selling price','Stock selling value','Status'],rows,[4,5,6,7],{
+                totals:[[missingCost?'Total known stock cost value':'Total stock cost value',costTotal/100],
+                    ['Total stock selling value',sellingTotal/100]],
+                note
+            });
+        }
         if(type==='movements') {
             const matched=stockMoves.filter(move=>itemMatches(itemById.get(String(move.item))||{name:move.item}));
             return rowSet(['Date','Product','Category','Quantity change','Reason'],matched.map(move=>{
@@ -304,6 +325,16 @@ window.nsPosReports = (() => {
             report.amounts.includes(index)&&typeof value==='number'?formatter(value):value);
         const displayRow=row=>formatAmounts(row,money);
         const headers=report.entries?[...report.headers,'Actions']:report.headers;
+        function totalsSummary() {
+            const summary=element('div',undefined,'pos-report-note');
+            for(const [label,value] of report.totals) {
+                const line=element('p');
+                line.append(document.createTextNode(label+' for filtered results '),
+                    element('strong',currency+' '+money(value)));
+                summary.append(line);
+            }
+            return summary;
+        }
         function rowsForScreen(row,index) {
             const cells=displayRow(row);
             if(report.entries) {
@@ -327,6 +358,7 @@ window.nsPosReports = (() => {
             action('Print report',()=>{
                 const content=element('div');
                 content.append(element('p',subtitle));
+                if(report.totals)content.append(totalsSummary());
                 if(report.note)content.append(element('p',report.note));
                 content.append(table(report.headers,report.rows.map(displayRow)));
                 printDocument(title,content);
@@ -337,6 +369,7 @@ window.nsPosReports = (() => {
         );
         titleRow.append(heading,buttons);
         panel.append(titleRow);
+        if(report.totals)panel.append(totalsSummary());
         if(report.note)panel.append(element('p',report.note,'pos-report-note'));
         panel.append(listing.root);
         output.append(panel);
