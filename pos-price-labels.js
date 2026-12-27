@@ -12,12 +12,14 @@ window.nsPosLabels=(()=>{
     const maximumLabels=500;
     const number=new Intl.NumberFormat('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
     const labelStyles=`
-        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:1.4mm 2mm;color:#000;background:#fff;font-family:Arial,"Noto Sans Sinhala","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--label-spacing,.55mm);text-align:center;overflow:hidden;break-inside:avoid}
-        .ns-label-shop{font-size:var(--label-shop-font,8pt);line-height:1.05;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-        .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.1;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%;overflow-wrap:anywhere}
-        .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap}
+        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:var(--label-pad-y) var(--label-pad-x);color:#000;background:#fff;font-family:Arial,"Noto Sans Sinhala","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--label-spacing);text-align:center;overflow:hidden;break-inside:avoid}
+        .ns-print-label>*{flex:none;max-width:100%}
+        .ns-label-shop{font-size:var(--label-shop-font,8pt);line-height:1.15;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+        .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.18;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--label-name-lines,3);overflow:hidden;overflow-wrap:anywhere}
+        .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap;overflow:hidden}
         .ns-label-code{font-size:var(--label-code-font,7pt);line-height:1;white-space:nowrap;max-width:100%;overflow:hidden}
         .ns-print-label svg{display:block;height:var(--label-bars,7mm);max-width:100%;shape-rendering:crispEdges;flex:none}
+        .ns-label-fitting{position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:layout style}
     `;
 
     function barcodeSvg(code,availableWidth) {
@@ -38,24 +40,59 @@ window.nsPosLabels=(()=>{
         return svg;
     }
 
-    function createLabel(product,size,mode,currency,shopName) {
+    function createLabel(product,size,mode,currency,shopName,fittingArea) {
         const label=element('article',undefined,'ns-print-label');
         label.style.setProperty('--label-width',size.width+'mm');
         label.style.setProperty('--label-height',size.height+'mm');
-        const scale=Math.min(1,size.height/25);
-        label.style.setProperty('--label-spacing',(.55*scale)+'mm');
-        label.style.setProperty('--label-bars',(7*scale)+'mm');
-        for(const [name,points] of [['shop',8],['name',8],['price',12],['code',7]])
-            label.style.setProperty('--label-'+name+'-font',(points*scale)+'pt');
-        label.append(element('div',shopName,'ns-label-shop'),element('div',product.name,'ns-label-name'));
+        const scale=Math.min(1,size.width/50,size.height/28);
+        const paddingX=Math.min(2,size.width*.035),paddingY=Math.min(1.4,size.height*.045);
+        const gap=Math.max(.2,.48*scale);
+        label.style.setProperty('--label-pad-x',paddingX+'mm');
+        label.style.setProperty('--label-pad-y',paddingY+'mm');
+        label.style.setProperty('--label-spacing',gap+'mm');
+        label.style.setProperty('--label-bars',Math.max(3.4,7*Math.min(1,size.height/28))+'mm');
+        const shop=element('div',shopName,'ns-label-shop');
+        const title=element('div',product.name,'ns-label-name');
+        label.append(shop,title);
+        const singleLines=[[shop,'shop',Math.max(4.5,8*scale)]];
         if(mode!=='barcode') {
             const value=Number(product.price);
             if(product.price==null||!Number.isFinite(value)||value<0) throw Error('No valid selling price saved');
-            label.append(element('div',currency+' '+number.format(value),'ns-label-price'));
+            const price=element('div',currency+' '+number.format(value),'ns-label-price');
+            singleLines.push([price,'price',Math.max(5.5,12*scale)]);
+            label.append(price);
         }
         if(mode!=='price') {
             const code=String(product.barcode??'');
-            label.append(barcodeSvg(code,size.width-4),element('div',code,'ns-label-code'));
+            const digits=element('div',code,'ns-label-code');
+            singleLines.push([digits,'code',Math.max(4.5,7*scale)]);
+            label.append(barcodeSvg(code,size.width-2*paddingX),digits);
+        }
+        fittingArea.append(label);
+        try {
+            for(const [line,name,points] of singleLines) {
+                const font='--label-'+name+'-font';
+                label.style.setProperty(font,points+'pt');
+                if(line.scrollWidth>line.clientWidth&&line.clientWidth>0) {
+                    const fitted=points*line.clientWidth/line.scrollWidth;
+                    label.style.setProperty(font,(fitted*.98)+'pt');
+                }
+            }
+            const mmToPx=96/25.4;
+            const otherHeight=[...label.children].reduce((height,child)=>
+                height+(child===title?0:child.getBoundingClientRect().height),0);
+            const titleSpace=(size.height-2*paddingY-(label.children.length-1)*gap)*mmToPx-otherHeight;
+            let points=Math.max(4.5,8*scale);
+            let lines=1;
+            for(;;) {
+                label.style.setProperty('--label-name-font',points+'pt');
+                lines=Math.max(1,Math.min(3,Math.floor((titleSpace+.1)/(points*96/72*1.18))));
+                label.style.setProperty('--label-name-lines',lines);
+                if(title.scrollHeight<=title.clientHeight+1||points<=4.5)break;
+                points=Math.max(4.5,points-.25);
+            }
+        } finally {
+            label.remove();
         }
         return label;
     }
@@ -159,6 +196,8 @@ window.nsPosLabels=(()=>{
         const results=element('p',undefined,'ns-label-results');
         const more=action('Show more',()=>{visibleLimit+=25;renderItems();});
         const style=element('style',labelStyles);
+        const fittingArea=element('div',undefined,'ns-label-fitting');
+        fittingArea.setAttribute('aria-hidden','true');
         const selected=new Map(initial?[[String(initial.id),{item:initial,copies:1}]]:[]);
         const currencyCode=String(currency||'LKR').trim().slice(0,8)||'LKR';
         let visibleLimit=25,printable=[],printLayout;
@@ -176,7 +215,7 @@ window.nsPosLabels=(()=>{
         products.append(element('h3','Select labels'),productFilters,results,list,more);
         preview.append(element('h3','Label preview'),previewArea);
         layout.append(settings,products,preview);
-        body.append(style,heading,layout);
+        body.append(style,heading,layout,fittingArea);
 
         function updatePreview() {
             const total=[...selected.values()].reduce((count,row)=>count+row.copies,0);
@@ -194,7 +233,7 @@ window.nsPosLabels=(()=>{
             }
             for(const row of selected.values()) {
                 try {
-                    const label=createLabel(row.item,printLayout.size,mode.value,currencyCode,shopName.value.trim());
+                    const label=createLabel(row.item,printLayout.size,mode.value,currencyCode,shopName.value.trim(),fittingArea);
                     printable.push({label,copies:row.copies});
                     if(previewArea.children.length<6) previewArea.append(label.cloneNode(true));
                 } catch(error) {
