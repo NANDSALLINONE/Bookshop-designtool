@@ -3,6 +3,7 @@
 window.nsPosLabels=(()=>{
     const {element,action,field,select,table}=window.nsPosTools;
     const sizes={
+        mini:{width:30,height:20},
         compact:{width:40,height:25},
         short:{width:50,height:25},
         standard:{width:50,height:30},
@@ -11,6 +12,11 @@ window.nsPosLabels=(()=>{
     const papers={a4:{width:210,height:297},a5:{width:148,height:210},letter:{width:215.9,height:279.4}};
     const maximumLabels=500;
     const maximumReceiptCopies=100000;
+    const regularModuleWidth=.254;
+    const compactModuleWidth=.2032;
+    const quietModules=10;
+    const compactQuietWidth=2.54;
+    const compactEdge=.4;
     const number=new Intl.NumberFormat('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
     const sinhalaFont=new URL('education-noto-sinhala.woff',document.baseURI);
     const tamilFont=new URL('education-noto-tamil.woff',document.baseURI);
@@ -23,22 +29,33 @@ window.nsPosLabels=(()=>{
         .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.18;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--label-name-lines,3);overflow:hidden;overflow-wrap:anywhere}
         .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap;overflow:hidden}
         .ns-label-code{font-size:var(--label-code-font,7pt);line-height:1;white-space:nowrap;max-width:100%;overflow:hidden}
-        .ns-print-label svg{display:block;height:var(--label-bars,7mm);max-width:100%;shape-rendering:crispEdges;flex:none}
+        .ns-print-label svg{display:block;height:var(--label-bars,7mm);max-width:none;shape-rendering:crispEdges;flex:none}
         .ns-label-fitting{position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:layout style}
     `;
 
-    function barcodeSvg(code,availableWidth) {
+    function barcodeSvg(code,labelWidth,paddingX) {
         // The SVG width is measured in barcode modules, including the quiet zone.
         if(!code) throw Error('No barcode saved. Use Price only or edit the product');
         if(!/^[\x20-\x7e]+$/.test(code)||code!==code.trim()||code.length>120) throw Error('Use a valid POS barcode');
         if(!window.JsBarcode) throw Error('The barcode generator did not load');
         const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
         window.JsBarcode(svg,code,{format:'CODE128',width:1,height:28,displayValue:false,
-            margin:0,marginLeft:10,marginRight:10,background:'#fff',lineColor:'#000'});
+            margin:0,marginLeft:quietModules,marginRight:quietModules,background:'#fff',lineColor:'#000'});
         const modules=parseFloat(svg.getAttribute('width'));
-        if(!(modules>0)) throw Error('Barcode could not be generated');
-        const moduleWidth=Math.min(.5,availableWidth/modules);
-        if(moduleWidth<.254) throw Error('Barcode is too long for this label. Choose a wider size');
+        const barModules=modules-2*quietModules;
+        if(!(barModules>0)) throw Error('Barcode could not be generated');
+        let moduleWidth=Math.min(.5,(labelWidth-2*paddingX)/modules);
+        if(moduleWidth<regularModuleWidth) {
+            // Use the white margins of the label as part of the quiet zones.
+            moduleWidth=Math.min((labelWidth-2*compactEdge)/modules,
+                (labelWidth-2*compactQuietWidth)/barModules);
+            if(moduleWidth<compactModuleWidth) {
+                const minimum=Math.max(modules*compactModuleWidth+2*compactEdge,
+                    barModules*compactModuleWidth+2*compactQuietWidth);
+                throw Error('Barcode needs at least '+(Math.ceil(minimum*10)/10)+' mm width. Choose a wider size');
+            }
+            if(moduleWidth<regularModuleWidth) svg.dataset.compactBarcode='';
+        }
         svg.setAttribute('preserveAspectRatio','none');
         svg.style.width=(modules*moduleWidth)+'mm';
         svg.setAttribute('aria-hidden','true');
@@ -71,7 +88,11 @@ window.nsPosLabels=(()=>{
             const code=String(product.barcode??'');
             const digits=element('div',code,'ns-label-code');
             singleLines.push([digits,'code',Math.max(4.5,7*scale)]);
-            label.append(barcodeSvg(code,size.width-2*paddingX),digits);
+            const barcode=barcodeSvg(code,size.width,paddingX);
+            if('compactBarcode' in barcode.dataset) {
+                label.style.setProperty('--label-bars',Math.max(3.4,7*scale,Math.min(6.25,size.height*.4))+'mm');
+            }
+            label.append(barcode,digits);
         }
         fittingArea.append(label);
         try {
@@ -289,6 +310,7 @@ window.nsPosLabels=(()=>{
             const validBatch=Number.isInteger(batch.valueAsNumber)&&batch.validity.valid;
             print.textContent=receipt&&batchCount>1?'Print batch':'Print labels';
             const errors=[];
+            let hasCompactBarcode=false;
             printable=[];
             previewArea.replaceChildren();
             clear.disabled=!selected.size;
@@ -308,6 +330,7 @@ window.nsPosLabels=(()=>{
                         throw Error('No selling price was recorded on this GRN. Choose Current selling price');
                     const item=recorded?{...row.item,price:row.item.receiptPrice}:row.item;
                     const label=createLabel(item,printLayout.size,mode.value,currencyCode,shopName.value.trim(),fittingArea);
+                    hasCompactBarcode ||= Boolean(label.querySelector('[data-compact-barcode]'));
                     printable.push({label,copies:row.copies});
                     if(previewArea.children.length<6) previewArea.append(label.cloneNode(true));
                 } catch(error) {
@@ -326,7 +349,8 @@ window.nsPosLabels=(()=>{
                 !receipt&&total>maximumLabels?'Select up to '+maximumLabels+' labels per print job.':
                     !validBatch?'Choose a batch from 1 to '+batchCount+'.':
                     total?total+' label'+(total===1?'':'s')+' ready · '+printLayout.columns+' × '+printLayout.rowsPerSheet+' per page.'+
-                        (batchCount>1?' Batch '+batch.value+' of '+batchCount+'.':'')+' Print at 100% scale.':'Choose at least one product.';
+                        (batchCount>1?' Batch '+batch.value+' of '+batchCount+'.':'')+' Print at 100% scale.'+
+                        (hasCompactBarcode?' Test one compact label with your scanner before printing the batch.':''):'Choose at least one product.';
             print.disabled=!total||(!receipt&&total>maximumLabels)||!validBatch||errors.length>0||Boolean(waitingForFonts);
         }
 
