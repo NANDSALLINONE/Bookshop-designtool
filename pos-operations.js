@@ -129,20 +129,21 @@ window.nsPosTools = (() => {
             event.preventDefault();
             if(saving) return;
             saving=true;
-            submit.disabled=cancel.disabled=true;
+            const controls=[cancel,...form.querySelectorAll('button[type="submit"]')].filter(control=>!control.disabled);
+            controls.forEach(control=>control.disabled=true);
             status.textContent='Saving…';
             try {
-                await save();
+                await save(event.submitter);
                 dialog.close();
             } catch(error) {
                 status.textContent=error.message;
             } finally {
                 saving=false;
-                submit.disabled=cancel.disabled=false;
+                controls.forEach(control=>control.disabled=false);
             }
         };
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-        return {dialog,content,submit};
+        return {dialog,content,submit,footer};
     }
     async function inventory(body,{items,reload,shop,currency,labels,grnLabels}) {
         const tracked=items.filter(item=>item.tracked);
@@ -255,7 +256,10 @@ window.nsPosTools = (() => {
                 const lines=element('div',undefined,'pos-dialog-fields');
                 const entries=[];
                 const receiptId=existing?.id||crypto.randomUUID();
-                const {dialog,content,submit}=formDialog(existing?'Edit GRN-'+existing.number:'Receive goods',async()=>{
+                const labelSubmit=element('button','Save GRN & Print Price Labels');
+                labelSubmit.type='submit';
+                const {dialog,content,submit,footer}=formDialog(existing?'Edit GRN-'+existing.number:'Receive goods',async submitter=>{
+                    const printPriceLabels=submitter===labelSubmit;
                     const data=entries.map(entry=>({
                         item:entry.item.value,qty:Number(entry.qty.value),
                         cost:entry.cost.value===''?null:Number(entry.cost.value)
@@ -266,13 +270,24 @@ window.nsPosTools = (() => {
                     if(existing) arguments_.p_expected=existing.request_payload;
                     const result=errorIf(await sb.rpc(existing?'pos_edit_grn':'pos_receive_grn',arguments_));
                     const receipt=Array.isArray(result)?result[0]:result;
-                    if(receipt?.number && Array.isArray(receipt.lines)) receiptPrint(receipt);
-                    else nsNotify('Stock was updated. Open GRN history to print the receipt.');
+                    const ready=receipt?.number&&Array.isArray(receipt.lines);
+                    if(!ready) nsNotify(printPriceLabels
+                        ?'Stock was updated. Open GRN history to print the price labels.'
+                        :'Stock was updated. Open GRN history to print the receipt.');
+                    else if(!printPriceLabels) {
+                        try {receiptPrint(receipt);}
+                        catch(error) {nsNotify('GRN saved. Could not open the receipt. '+error.message);}
+                    }
                     // Refresh failure does not make a posted receipt appear unsaved.
                     try {await reload();}
                     catch(error) {nsNotify('Stock was posted. Refresh inventory to view the new quantities. '+error.message);}
+                    if(ready&&printPriceLabels) {
+                        try {grnLabels(receipt);}
+                        catch(error) {nsNotify('GRN saved. Could not open price labels. '+error.message);}
+                    }
                 });
                 submit.textContent=existing?'Save changes & print GRN':'Post stock & print GRN';
+                footer.append(labelSubmit);
                 function addLine(existingLine) {
                     if(entries.length>=100)throw Error('A receipt supports up to 100 products.');
                     const row=element('div',undefined,'pos-receipt-line');
