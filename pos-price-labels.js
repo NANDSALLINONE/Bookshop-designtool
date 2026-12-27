@@ -8,14 +8,16 @@ window.nsPosLabels=(()=>{
         standard:{width:50,height:30},
         wide:{width:60,height:40}
     };
+    const papers={a4:{width:210,height:297},a5:{width:148,height:210},letter:{width:215.9,height:279.4}};
     const maximumLabels=500;
     const number=new Intl.NumberFormat('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
     const labelStyles=`
-        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:1.4mm 2mm;color:#000;background:#fff;font-family:Arial,"Noto Sans Sinhala","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:.55mm;text-align:center;overflow:hidden;break-inside:avoid}
-        .ns-label-name{font-size:8pt;line-height:1.1;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%;overflow-wrap:anywhere}
-        .ns-label-price{font-size:12pt;line-height:1.1;font-weight:700;white-space:nowrap}
-        .ns-label-code{font-size:7pt;line-height:1;white-space:nowrap;max-width:100%;overflow:hidden}
-        .ns-print-label svg{display:block;height:7mm;max-width:100%;shape-rendering:crispEdges;flex:none}
+        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:1.4mm 2mm;color:#000;background:#fff;font-family:Arial,"Noto Sans Sinhala","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--label-spacing,.55mm);text-align:center;overflow:hidden;break-inside:avoid}
+        .ns-label-shop{font-size:var(--label-shop-font,8pt);line-height:1.05;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+        .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.1;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%;overflow-wrap:anywhere}
+        .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap}
+        .ns-label-code{font-size:var(--label-code-font,7pt);line-height:1;white-space:nowrap;max-width:100%;overflow:hidden}
+        .ns-print-label svg{display:block;height:var(--label-bars,7mm);max-width:100%;shape-rendering:crispEdges;flex:none}
     `;
 
     function barcodeSvg(code,availableWidth) {
@@ -36,11 +38,16 @@ window.nsPosLabels=(()=>{
         return svg;
     }
 
-    function createLabel(product,size,mode,currency) {
+    function createLabel(product,size,mode,currency,shopName) {
         const label=element('article',undefined,'ns-print-label');
         label.style.setProperty('--label-width',size.width+'mm');
         label.style.setProperty('--label-height',size.height+'mm');
-        label.append(element('div',product.name,'ns-label-name'));
+        const scale=Math.min(1,size.height/25);
+        label.style.setProperty('--label-spacing',(.55*scale)+'mm');
+        label.style.setProperty('--label-bars',(7*scale)+'mm');
+        for(const [name,points] of [['shop',8],['name',8],['price',12],['code',7]])
+            label.style.setProperty('--label-'+name+'-font',(points*scale)+'pt');
+        label.append(element('div',shopName,'ns-label-shop'),element('div',product.name,'ns-label-name'));
         if(mode!=='barcode') {
             const value=Number(product.price);
             if(product.price==null||!Number.isFinite(value)||value<0) throw Error('No valid selling price saved');
@@ -53,7 +60,7 @@ window.nsPosLabels=(()=>{
         return label;
     }
 
-    function printLabels(rows,size,paper) {
+    function printLabels(rows,{size,width,height,columns,rowsPerSheet,top,right,bottom,left,gapX,gapY}) {
         const popup=window.open('','_blank');
         if(!popup) throw Error('Allow print pop-ups for this site and try again.');
         const doc=popup.document;
@@ -64,19 +71,13 @@ window.nsPosLabels=(()=>{
         printButton.type='button';printButton.textContent='Print labels';
         printButton.onclick=()=>popup.print();
         toolbar.append(printButton,doc.createTextNode(' Use 100% scale or Actual size. Turn off print headers and footers.'));
-        const gap=2,margin=8;
-        const isA4=paper==='a4';
-        const columns=isA4?Math.floor((210-2*margin+gap)/(size.width+gap)):1;
-        const rowsPerSheet=isA4?Math.floor((297-2*margin+gap)/(size.height+gap)):1;
         const capacity=columns*rowsPerSheet;
-        const pageSize=isA4?'A4 portrait':size.width+'mm '+size.height+'mm';
-        const pageWidth=isA4?210:size.width,pageHeight=isA4?297:size.height;
         const style=doc.createElement('style');
         style.textContent=labelStyles+`
-            @page{size:${pageSize};margin:0}
+            @page{size:${width}mm ${height}mm;margin:0}
             body{margin:0;font:14px Arial,sans-serif;background:#e9eef3}
             header{padding:12px;background:#fff}
-            .ns-label-sheet{box-sizing:border-box;width:${pageWidth}mm;height:${pageHeight}mm;padding:${isA4?margin:0}mm;background:#fff;display:grid;align-content:start;justify-content:start;grid-template-columns:repeat(${columns},${size.width}mm);grid-auto-rows:${size.height}mm;gap:${isA4?gap:0}mm;margin:10px auto;overflow:hidden}
+            .ns-label-sheet{box-sizing:border-box;width:${width}mm;height:${height}mm;padding:${top}mm ${right}mm ${bottom}mm ${left}mm;background:#fff;display:grid;align-content:start;justify-content:start;grid-template-columns:repeat(${columns},${size.width}mm);grid-auto-rows:${size.height}mm;gap:${gapY}mm ${gapX}mm;margin:10px auto;overflow:hidden}
             @media screen{.ns-print-label{outline:1px dotted #b6bec9;outline-offset:-1px}}
             @media print{body{background:#fff}header{display:none}.ns-label-sheet{margin:0;break-inside:avoid;break-after:page}.ns-label-sheet:last-child{break-after:auto}}
         `;
@@ -97,7 +98,7 @@ window.nsPosLabels=(()=>{
         popup.requestAnimationFrame(()=>{if(!popup.closed)popup.print();});
     }
 
-    function render(body,{items,currency,stockOnly=false,initial=null,allowStock=false}) {
+    function render(body,{items,currency,stockOnly=false,initial=null,allowStock=false,shop=''}) {
         const heading=element('h2','Price and barcode labels');
         const layout=element('div',undefined,'ns-label-layout');
         const settings=element('section',undefined,'pos-panel ns-label-settings');
@@ -110,9 +111,47 @@ window.nsPosLabels=(()=>{
         const sources=select([['All products and services','all'],...(allowStock?[['Tracked stock only','stock']]:[])]);
         sources.value=stockOnly&&allowStock?'stock':'all';
         const mode=select([['Price and barcode','both'],['Price only','price'],['Barcode only','barcode']]);
-        const paper=select([['A4 sheet','a4'],['Thermal label roll','thermal']]);
-        const sizeSelect=select(Object.entries(sizes).map(([id,size])=>[size.width+' × '+size.height+' mm',id]));
+        const shopName=element('input');shopName.maxLength=120;shopName.value=String(shop||'').slice(0,120);
+        const paper=select([['A4 sheet','a4'],['A5 sheet','a5'],['Letter sheet','letter'],
+            ['Thermal label roll','thermal'],['Custom paper','custom']]);
+        const sizeSelect=select([...Object.entries(sizes).map(([id,size])=>[size.width+' × '+size.height+' mm',id]),['Custom label','custom']]);
         sizeSelect.value='standard';
+        function measurement(min,max,value='') {
+            const control=element('input');
+            control.type='number';control.min=min;control.max=max;control.step='.1';control.value=value;
+            return control;
+        }
+        const labelWidth=measurement(15,500,50),labelHeight=measurement(15,500,30);
+        const paperWidth=measurement(15,1200,210),paperHeight=measurement(15,1200,297);
+        const margins=[measurement(0,200),measurement(0,200),measurement(0,200),measurement(0,200)];
+        const gapX=measurement(0,100),gapY=measurement(0,100);
+        const labelFields=[field('Label width (mm)',labelWidth),field('Label height (mm)',labelHeight)];
+        const paperFields=[field('Paper width (mm)',paperWidth),field('Paper height (mm)',paperHeight)];
+        const gapFields=[field('Horizontal gap (mm)',gapX),field('Vertical gap (mm)',gapY)];
+        function read(control,label,fallback) {
+            if(!control.validity.badInput&&control.value===''&&fallback!=null) return fallback;
+            const value=control.valueAsNumber;
+            if(!control.validity.valid||!Number.isFinite(value)) throw Error('Enter a valid '+label+' in mm');
+            return value;
+        }
+        function readLayout() {
+            const thermal=paper.value==='thermal';
+            const defaultMargin=thermal?0:8;
+            margins.forEach(control=>control.placeholder=defaultMargin);
+            labelFields.forEach(wrapper=>wrapper.hidden=sizeSelect.value!=='custom');
+            paperFields.forEach(wrapper=>wrapper.hidden=paper.value!=='custom');
+            gapFields.forEach(wrapper=>wrapper.hidden=thermal);
+            const size=sizes[sizeSelect.value]||{width:read(labelWidth,'label width'),height:read(labelHeight,'label height')};
+            const [top,right,bottom,left]=margins.map((control,i)=>read(control,['top margin','right margin','bottom margin','left margin'][i],defaultMargin));
+            const sheet=papers[paper.value]||(thermal?{width:size.width+left+right,height:size.height+top+bottom}:
+                {width:read(paperWidth,'paper width'),height:read(paperHeight,'paper height')});
+            const horizontal=thermal?0:read(gapX,'horizontal gap',2);
+            const vertical=thermal?0:read(gapY,'vertical gap',2);
+            const columns=Math.floor((sheet.width-left-right+horizontal+1e-8)/(size.width+horizontal));
+            const rowsPerSheet=Math.floor((sheet.height-top-bottom+vertical+1e-8)/(size.height+vertical));
+            if(columns<1||rowsPerSheet<1) throw Error('The label and margins do not fit on the selected paper');
+            return {...sheet,size,top,right,bottom,left,gapX:horizontal,gapY:vertical,columns,rowsPerSheet};
+        }
         const status=element('p',undefined,'ns-label-status');
         status.setAttribute('role','status');
         const previewArea=element('div',undefined,'ns-label-preview-grid');
@@ -122,12 +161,15 @@ window.nsPosLabels=(()=>{
         const style=element('style',labelStyles);
         const selected=new Map(initial?[[String(initial.id),{item:initial,copies:1}]]:[]);
         const currencyCode=String(currency||'LKR').trim().slice(0,8)||'LKR';
-        let visibleLimit=25,printable=[];
-        const print=action('Print labels',()=>printLabels(printable,sizes[sizeSelect.value],paper.value),'p');
+        let visibleLimit=25,printable=[],printLayout;
+        const print=action('Print labels',()=>printLabels(printable,printLayout),'p');
         const clear=action('Clear selection',()=>{selected.clear();renderItems();updatePreview();});
         const buttons=element('div',undefined,'pos-action-group');
         buttons.append(print,clear);
-        for(const [label,control] of [['Label content',mode],['Label size',sizeSelect],['Paper',paper]]) controls.append(field(label,control));
+        for(const [label,control] of [['Shop name on labels',shopName],['Label content',mode],['Label size',sizeSelect],['Paper',paper]])
+            controls.append(field(label,control));
+        controls.append(...labelFields,...paperFields,...margins.map((control,index)=>
+            field(['Top margin (mm)','Right margin (mm)','Bottom margin (mm)','Left margin (mm)'][index],control)),...gapFields);
         settings.append(element('h3','Print settings'),controls,buttons,status);
         const productFilters=element('div',undefined,'pos-filters');
         productFilters.append(field('Find products or services',search),field('Catalog',sources));
@@ -138,13 +180,21 @@ window.nsPosLabels=(()=>{
 
         function updatePreview() {
             const total=[...selected.values()].reduce((count,row)=>count+row.copies,0);
-            const size=sizes[sizeSelect.value];
             const errors=[];
             printable=[];
             previewArea.replaceChildren();
+            clear.disabled=!total;
+            try {
+                printLayout=readLayout();
+                if(!shopName.value.trim()) throw Error('Enter a shop name for your labels');
+            } catch(error) {
+                status.textContent=error.message+'.';
+                print.disabled=true;
+                return;
+            }
             for(const row of selected.values()) {
                 try {
-                    const label=createLabel(row.item,size,mode.value,currencyCode);
+                    const label=createLabel(row.item,printLayout.size,mode.value,currencyCode,shopName.value.trim());
                     printable.push({label,copies:row.copies});
                     if(previewArea.children.length<6) previewArea.append(label.cloneNode(true));
                 } catch(error) {
@@ -154,7 +204,7 @@ window.nsPosLabels=(()=>{
             if(!selected.size) previewArea.append(element('p','Select products to preview their labels.'));
             status.textContent=errors.length?errors.slice(0,2).join(' ')+(errors.length>2?' '+(errors.length-2)+' more item(s) need attention.':''):
                 total>maximumLabels?'Select up to '+maximumLabels+' labels per print job.':
-                    total?total+' label'+(total===1?'':'s')+' ready. Print at 100% scale.':'Choose at least one product.';
+                    total?total+' label'+(total===1?'':'s')+' ready · '+printLayout.columns+' × '+printLayout.rowsPerSheet+' per page. Print at 100% scale.':'Choose at least one product.';
             print.disabled=!total||total>maximumLabels||errors.length>0;
             clear.disabled=!total;
         }
@@ -196,6 +246,8 @@ window.nsPosLabels=(()=>{
         search.addEventListener('input',()=>{visibleLimit=25;renderItems();});
         sources.addEventListener('change',()=>{visibleLimit=25;renderItems();});
         for(const control of [mode,sizeSelect,paper]) control.addEventListener('change',updatePreview);
+        for(const control of [shopName,labelWidth,labelHeight,paperWidth,paperHeight,...margins,gapX,gapY])
+            control.addEventListener('input',updatePreview);
         renderItems();
         updatePreview();
     }

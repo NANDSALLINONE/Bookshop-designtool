@@ -17,7 +17,7 @@ root.append(shortcuts);const body=node('div');body.className='pos-body';root.app
         if(latest) lastReceipt={...lastReceipt,...latest};
     }
 }).catch(error=>nsNotify(error.message));if(t==='stock')inventory(body);if(t==='labels')nsPosLabels.render(body,{
-    items,currency:cfg.currency||'LKR',allowStock:stock(),...labelOptions
+    items,currency:cfg.currency||'LKR',shop:me.shop?.trim()||cfg.name,allowStock:stock(),...labelOptions
 });if(t==='reports'||t==='dashboard')reports(body,t==='dashboard').catch(e=>body.append(node('p',e.message)));if(t==='settings'){body.classList.add('pos-settings');settings(body)}}
 async function loadCatalog() {
     const catalog=[];
@@ -813,5 +813,34 @@ window.addEventListener('ns-account-backup-restored',()=>{
  if(access.design)loadAll().catch(error=>nsNotify(error.message));
  if(!root.classList.contains('hide'))openPOS();
 });
-const oldUsers=loadUsers;loadUsers=async function(){await oldUsers();const table=el('ulist');table.rows[0]?.append(node('th','Suite package'));const all=await query(sb.from('suite_access').select('*'));for(const row of [...table.rows].slice(1)){const id=row.querySelector('[data-id]')?.dataset.id;if(!id)continue;const a=all.find(x=>x.user_id===id)||{design:true,pos:'none'},td=row.insertCell(),[l,c]=input('Design Tool','','checkbox');c.checked=a.design;const s=node('select');for(const v of ['none','basic','stock'])s.append(node('option',v));s.value=a.pos;td.append(l,s,button('Save package',()=>query(sb.from('suite_access').upsert({user_id:id,design:c.checked,pos:s.value})).then(()=>nsNotify('Package saved'))))}};
+const oldUsers=loadUsers;
+loadUsers=async function(){
+ await oldUsers();
+ const table=el('ulist');
+ table.rows[0]?.append(node('th','Suite package'));
+ if(!table.rows.length)return;
+ const all=await query(sb.from('suite_access').select('*'));
+ for(const row of [...table.rows].slice(1)){
+  const id=row.querySelector('[data-id]')?.dataset.id;
+  if(!id)continue;
+  const shopCell=row.cells[1];
+  const [shopLabel,shop]=input('Shop name',shopCell.textContent.trim());
+  shop.maxLength=120;
+  const saveShop=button('Save shop name',async()=>{
+   const name=shop.value.trim();
+   if(!name)throw Error('Enter a shop name.');
+   const saved=await query(sb.from('profiles').update({shop:name}).eq('id',id).select('shop').single());
+   shop.value=saved.shop;
+   if(id===me.id)me.shop=saved.shop;
+   nsNotify('Shop name saved.');
+  });
+  shopCell.replaceChildren(shopLabel,saveShop);
+  const a=all.find(x=>x.user_id===id)||{design:true,pos:'none'},td=row.insertCell(),[l,c]=input('Design Tool','','checkbox');
+  c.checked=a.design;
+  const s=node('select');
+  for(const v of ['none','basic','stock'])s.append(node('option',v));
+  s.value=a.pos;
+  td.append(l,s,button('Save package',()=>query(sb.from('suite_access').upsert({user_id:id,design:c.checked,pos:s.value})).then(()=>nsNotify('Package saved'))));
+ }
+};
 })();
