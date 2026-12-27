@@ -16,6 +16,16 @@ const stickerLineNames = {
     name_sticker: ['Name', 'Class', 'Subject', 'School'],
     cover: ['Title / Subject', 'Name', 'Class', 'School']
 };
+const schoolLabelLanguages = {
+    en: stickerLineNames.name_sticker,
+    si: ['නම', 'ශ්‍රේණිය', 'විෂය', 'පාසල'],
+    ta: ['பெயர்', 'வகுப்பு', 'பாடம்', 'பாடசாலை']
+};
+const schoolLabelDefaults = {
+    'sticker-format': 'standard',
+    'sticker-label-language': 'en',
+    'sticker-label-separator': ':'
+};
 let mode = 'name_sticker';
 const BASE = [
     ['Iskoola Pota', 'unicode'], ['Noto Sans Sinhala', 'unicode'], ['Arial', 'english'],
@@ -149,8 +159,9 @@ function tab(t) {
     if (t === 'usr')
         loadUsers().catch(e => $('umsg').textContent=e.message);
 }
-function fontStack(family) {
-    const fallbacks = '"Noto Sans Sinhala", "Iskoola Pota", "Nirmala UI", "Sinhala Sangam MN", sans-serif';
+function fontStack(family, schoolLabel = false) {
+    const localFonts = schoolLabel ? '"NS Picture Sinhala", "NS Picture Tamil", ' : '';
+    const fallbacks = localFonts + '"Noto Sans Sinhala", "Iskoola Pota", "Nirmala UI", "Sinhala Sangam MN", sans-serif';
     return family ? `${JSON.stringify(family)}, ${fallbacks}` : fallbacks;
 }
 function fontChoices() {
@@ -209,10 +220,25 @@ function stickerLineFont(row, key) {
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
         typography('rows',group,row.style?.[group]);
 }
+function schoolLabelSettings() {
+    if (mode !== 'name_sticker' || $('sticker-format')?.value !== 'school') return null;
+    const selectedLanguage = $('sticker-label-language').value;
+    const language = Object.hasOwn(schoolLabelLanguages, selectedLanguage) ? selectedLanguage : 'en';
+    const separator = $('sticker-label-separator').value === '-' ? '-' : ':';
+    return {language, labels:schoolLabelLanguages[language], separator};
+}
+function currentStickerLineNames() {
+    return schoolLabelSettings()?.labels || stickerLineNames[mode];
+}
 function renderRows() {
+    const schoolLabel = schoolLabelSettings();
+    if ($('sticker-format-settings')) {
+        $('sticker-format-settings').hidden = mode !== 'name_sticker';
+        $('sticker-label-options').hidden = !schoolLabel;
+    }
     $('rows').innerHTML = heads() +
         rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` +
-            stickerLineKeys.map(key => `<td><input data-text-layer="${key}" value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key)))}" oninput="rows[${i}].${key}=this.value">`).join('') +
+            stickerLineKeys.map(key => `<td><input data-text-layer="${key}" value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key),!!schoolLabel))}" oninput="rows[${i}].${key}=this.value">`).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
@@ -223,8 +249,8 @@ function addRow() {
 }
 ['f1', 'f2'].forEach(i => $(i).onchange = renderRows);
 /* ---------- rendering ---------- */
-function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
-    const cfg = c || {};
+function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
+    const cfg = c || (schoolLabel ? {bw:.9,bs:'double'} : {});
     const layout=style?.layout||{};
     const safeArea=cfg.rect||cfg.textArea;
     const area=(layout.custom?layout.area:null)||safeArea||
@@ -242,7 +268,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
     });
     el._artwork=artwork;
     if(cfg.bg){const bg=document.createElement('img');bg.src=cfg.bg;bg.style.cssText='position:absolute;inset:0;width:100%;height:100%;transform:none;object-fit:fill';Object.assign(bg.style,boxStyle({x:0,y:0,w:100,h:100}));bg.alt='';el.appendChild(bg);}
-    if(cfg.original)return el;
+    if(cfg.original && !schoolLabel)return el;
     if(cfg.rect){const r=document.createElement('div');const v=cfg.rect;r.className='art-panel';r.style.cssText=`position:absolute;left:${v.x}%;top:${v.y}%;width:${v.w}%;height:${v.h}%;background:${v.color};border:${v.border||0}px solid ${v.stroke||'#000'};border-radius:${v.radius||0}px;`;Object.assign(r.style,boxStyle(v));el.appendChild(r);}
     const t = document.createElement('div');
     if(cfg.bg){t.style.width='67%';t.style.marginRight='25%';}
@@ -253,6 +279,15 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
     if(area)Object.assign(t.style,boxStyle(area));
     t.style.textAlign = cfg.al || 'left';
     if(area){t.dataset.smart='1';t.style.justifyContent=({top:'flex-start',bottom:'flex-end'})[layout.vertical]||'center';t.style.gap=(layout.gap??1)+'px';t.style.overflow='hidden';t.style.padding='1%';}
+    if (schoolLabel) {
+        el.classList.add('school-sticker');
+        el.dataset.x = '';
+        t.classList.add('school-sticker-text');
+        t.style.display = 'grid';
+        t.style.alignContent = ({top:'start',bottom:'safe end'})[layout.vertical] || 'safe center';
+        delete t.dataset.smart;
+        if (!area) t.style.height = '90%';
+    }
     lines.forEach((x, i) => {
         const d = document.createElement('div');
         d.className = 'ln';
@@ -263,10 +298,31 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
         }
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
-        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb));
+        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), !!schoolLabel);
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
         applyFormat(d, isName ? 'name' : 'other', style);
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
+        if (schoolLabel) {
+            const label = schoolLabel.labels[stickerLineKeys.indexOf(x.key)];
+            const value = document.createElement('span');
+            value.className = 'school-sticker-value';
+            value.textContent = x.text;
+            d.style.textAlign = 'left';
+            d.style.whiteSpace = 'pre-wrap';
+            d.style.lineHeight = '1.25';
+            d.dataset.fitSize = d.style.fontSize;
+            if (label) {
+                const caption = document.createElement('strong');
+                caption.lang = schoolLabel.language;
+                caption.textContent = label;
+                const separator = document.createElement('span');
+                separator.textContent = schoolLabel.separator;
+                d.replaceChildren(caption, separator, value);
+            } else {
+                d.classList.add('school-sticker-extra');
+                d.replaceChildren(value);
+            }
+        }
         t.appendChild(d);
     });
     el.appendChild(t);
@@ -280,7 +336,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style) {
     return el;
 }
 function fit(root) {
-    root.querySelectorAll('.ln').forEach(d => {
+    root.querySelectorAll('.ln:not([data-fit-size])').forEach(d => {
         let s = parseFloat(d.style.fontSize);
         while (d.scrollWidth > d.clientWidth + 1 && s > 1) {
             s -= .5;
@@ -288,9 +344,29 @@ function fit(root) {
         }
     });
     root.querySelectorAll('[data-smart]').forEach(t=>{const a=[...t.children];for(let i=0;i<100&&t.scrollHeight>t.clientHeight+1;i++){let changed=false;for(const d of a){const n=parseFloat(d.style.fontSize);if(n>1){d.style.fontSize=Math.max(1,n-.5)+'pt';changed=true;}}if(!changed)break;}});
+    for (const text of root.querySelectorAll('.school-sticker-text')) {
+        const lines = [...text.children];
+        const sizes = lines.map(line => parseFloat(line.dataset.fitSize));
+        const resize = factor => lines.forEach((line, index) => {
+            line.style.fontSize = Math.max(.5, sizes[index] * factor) + 'pt';
+        });
+        resize(1);
+        const overflows = () => text.scrollHeight > text.clientHeight + 1 ||
+            lines.some(line => line.scrollWidth > line.clientWidth + 1);
+        if (!overflows()) continue;
+        let low = 0, high = 1;
+        for (let i = 0; i < 9; i++) {
+            const middle = (low + high) / 2;
+            resize(middle);
+            if (overflows()) high = middle;
+            else low = middle;
+        }
+        resize(low);
+    }
 }
 function buildSheet(box, o) {
     o = o || {};
+    const schoolLabel = o.sample ? null : schoolLabelSettings();
     const [pw, ph] = o.paper || paperSize('paper', 'ori');
     const m = +$('mg').value, g = +$('gp').value, fp = o.fp ?? $('fp').checked;
     const w = fp ? pw - 2 * m : +$('sw').value, h = fp ? ph - 2 * m : +$('sh').value;
@@ -333,7 +409,7 @@ function buildSheet(box, o) {
         const k = i % per;
         const cfg = designs.find(x => x.id === d)?.config;
         const s = sticker(cfg,L,w,h,typography('rows','f1',style?.f1),typography('rows','f2',style?.f2),
-            typography('rows','s1',style?.s1 ?? o.s1),typography('rows','s2',style?.s2 ?? o.s2),style);
+            typography('rows','s1',style?.s1 ?? o.s1),typography('rows','s2',style?.s2 ?? o.s2),style,schoolLabel);
         s._cfg = cfg || {};
         if (row !== undefined) s.dataset.row = row;
         s.style.left = (ox + (k % cols) * (w + g)) + 'mm';
@@ -357,6 +433,9 @@ function gen() {
     if (!r)
         return;
     pageStyle(r.pw, r.ph);
+    if (schoolLabelSettings() && document.fonts.status === 'loading') {
+        document.fonts.ready.then(() => fit($('pages')));
+    }
     const unit = (mode === 'cover' ? 'cover' : 'sticker') + (r.count === 1 ? '' : 's');
     $('info').textContent = `${r.count} ${unit} · ${r.cols}×${r.rw} per page · ${r.pages} page(s)`;
     return r.count > 0;
@@ -534,7 +613,7 @@ window.addEventListener('DOMContentLoaded',()=>{
 });
 /* ================= multi-product additions ================= */
 function heads() {
-    const H = mode === 'cover' ? ['Title / Subject', 'Name', 'Class', 'School'] : ['Name', 'Line 2 (class)', 'Line 3 (subject)', 'Line 4 (school)'];
+    const H = mode === 'cover' || schoolLabelSettings() ? currentStickerLineNames() : ['Name', 'Line 2 (class)', 'Line 3 (subject)', 'Line 4 (school)'];
     return '<tr><th>Row</th>' + H.map(x => '<th>' + x).join('') + '<th>Design<th>Copies<th></tr>';
 }
 function curDesigns() {
@@ -1155,6 +1234,13 @@ function drawStk(ctx, el, P, k) {
         drawBorder(ctx, x, y, w, h, br, bw, c.bs || 'solid', c.bc || '#000');
 }
 async function pageToJpeg(pg, pw, ph, dpi) {
+    if (pg.querySelector('.school-sticker')) {
+        const {width,height} = pg.getBoundingClientRect();
+        const canvas = await htmlToImage.toCanvas(pg, {width,height,pixelRatio:dpi/96,backgroundColor:'#fff'});
+        const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92));
+        if (!jpeg) throw Error('The school labels could not be rendered.');
+        return {data:new Uint8Array(await jpeg.arrayBuffer()),w:canvas.width,h:canvas.height};
+    }
     const cv = document.createElement('canvas');
     cv.width = Math.round(pw / 25.4 * dpi);
     cv.height = Math.round(ph / 25.4 * dpi);
@@ -1308,10 +1394,7 @@ function paintLineFontControls() {
         const control = root.querySelector(`[data-line-font="${key}"]`);
         const value = (rowScope ? selected.rows.style?.lineFonts?.[key] : defaults.rows.lineFonts?.[key]) || '';
         const label = control.previousElementSibling;
-        if (label.dataset.product !== mode) {
-            label.textContent = stickerLineNames[mode][index] + ' font';
-            label.dataset.product = mode;
-        }
+        label.textContent = currentStickerLineNames()[index] + ' font';
         control.replaceChildren(...lineFontChoices(value, rowScope ? 'Use all-rows setting' : 'Use group font')
             .map(([name,text]) => new Option(text,name)));
         control.value = value;

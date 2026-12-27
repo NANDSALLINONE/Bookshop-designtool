@@ -175,6 +175,34 @@
             panes.Typography.append(panel);
         }
         if (kind === 'rows') {
+            const format = element('div', 'property-fields');
+            format.id = 'sticker-format-settings';
+            function addSelect(host, id, title, options) {
+                const label = element('label', '', title);
+                const select = element('select');
+                select.id = id;
+                select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+                select.onchange = () => {
+                    renderRows();
+                    if ($('pages').children.length) gen();
+                };
+                label.append(select);
+                host.append(label);
+            }
+            addSelect(format, 'sticker-format', 'Sticker format', [
+                ['standard', 'Standard text'], ['school', 'School label (aligned fields)']
+            ]);
+            const options = element('div', 'property-fields');
+            options.id = 'sticker-label-options';
+            options.hidden = true;
+            addSelect(options, 'sticker-label-language', 'Field label language', [
+                ['en', 'English'], ['si', 'සිංහල'], ['ta', 'தமிழ்']
+            ]);
+            addSelect(options, 'sticker-label-separator', 'Field separator', [
+                [':', 'Colon (:)'], ['-', 'Dash (-)']
+            ]);
+            format.append(options);
+            panes.Content.prepend(format);
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);
             const [templates, templateFields] = details('Apply templates to all rows');
@@ -248,7 +276,7 @@
     // Each product retains its draft while navigating. Saved projects use the same
     // existing JSON payload with optional V8 fields.
     const controls = {
-        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','ratioLock','catFilter','randomMode','dfl','dsel'],
+        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','ratioLock','catFilter','randomMode','dfl','dsel',...Object.keys(schoolLabelDefaults)],
         shapeRows: shapePrintControls
     };
     function snapshot(kind) {
@@ -265,6 +293,7 @@
     }
     function restore(kind, state, preview, selection = -1) {
         const data = structuredClone(state);
+        if (kind === 'rows') data.controls = {...schoolLabelDefaults, ...data.controls};
         if (kind === 'rows') rows = data.rows;
         else shapeRows = data.rows;
         restoreTypography(kind,data.defaults,data.controls);
