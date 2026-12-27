@@ -144,7 +144,7 @@ window.nsPosTools = (() => {
         dialog.addEventListener('close',()=>dialog.remove(),{once:true});
         return {dialog,content,submit};
     }
-    async function inventory(body,{items,reload,shop,currency,labels}) {
+    async function inventory(body,{items,reload,shop,currency,labels,grnLabels}) {
         const tracked=items.filter(item=>item.tracked);
         const title=element('h2','Inventory');
         const actions=element('div',undefined,'pos-action-group');
@@ -344,9 +344,10 @@ window.nsPosTools = (() => {
                     const records=errorIf(await sb.from('pos_grns').select('id,number,supplier,supplier_name,supplier_reference,received_at,lines,request_payload')
                         .order('received_at',{ascending:false}).order('id',{ascending:false}).limit(200));
                     history.replaceChildren(element('h3','Recent Goods Received Notes'),
-                        table(['Number','Supplier','Reference','Received','','',''],records.map(r=>[
+                        table(['Number','Supplier','Reference','Received','','','',''],records.map(r=>[
                             'GRN-'+r.number,r.supplier_name,r.supplier_reference,new Date(r.received_at).toLocaleString(),
-                            action('Print GRN',()=>receiptPrint(r)),action('Edit GRN',()=>createReceipt(r)),
+                            action('Print GRN',()=>receiptPrint(r)),action('Print price labels',()=>grnLabels(r)),
+                            action('Edit GRN',()=>createReceipt(r)),
                             action('Change selling price',()=>changeSellingPrice(r))
                         ])));
                 })

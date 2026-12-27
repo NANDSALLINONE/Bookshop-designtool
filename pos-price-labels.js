@@ -10,14 +10,21 @@ window.nsPosLabels=(()=>{
     };
     const papers={a4:{width:210,height:297},a5:{width:148,height:210},letter:{width:215.9,height:279.4}};
     const maximumLabels=500;
+    const maximumReceiptCopies=100000;
     const number=new Intl.NumberFormat('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const sinhalaFont=new URL('education-noto-sinhala.woff',document.baseURI);
+    const tamilFont=new URL('education-noto-tamil.woff',document.baseURI);
     const labelStyles=`
-        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:1.4mm 2mm;color:#000;background:#fff;font-family:Arial,"Noto Sans Sinhala","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--label-spacing,.55mm);text-align:center;overflow:hidden;break-inside:avoid}
-        .ns-label-shop{font-size:var(--label-shop-font,8pt);line-height:1.05;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-        .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.1;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%;overflow-wrap:anywhere}
-        .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap}
+        @font-face{font-family:"POS Label Sinhala";src:url("${sinhalaFont}") format("woff");font-display:swap}
+        @font-face{font-family:"POS Label Tamil";src:url("${tamilFont}") format("woff");font-display:swap}
+        .ns-print-label{box-sizing:border-box;width:var(--label-width);height:var(--label-height);padding:var(--label-pad-y) var(--label-pad-x);color:#000;background:#fff;font-family:Arial,"POS Label Sinhala","POS Label Tamil","Nirmala UI",sans-serif;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:var(--label-spacing);text-align:center;overflow:hidden;break-inside:avoid}
+        .ns-print-label>*{flex:none;max-width:100%}
+        .ns-label-shop{font-size:var(--label-shop-font,8pt);line-height:1.15;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+        .ns-label-name{font-size:var(--label-name-font,8pt);line-height:1.18;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--label-name-lines,3);overflow:hidden;overflow-wrap:anywhere}
+        .ns-label-price{font-size:var(--label-price-font,12pt);line-height:1.1;font-weight:700;white-space:nowrap;overflow:hidden}
         .ns-label-code{font-size:var(--label-code-font,7pt);line-height:1;white-space:nowrap;max-width:100%;overflow:hidden}
         .ns-print-label svg{display:block;height:var(--label-bars,7mm);max-width:100%;shape-rendering:crispEdges;flex:none}
+        .ns-label-fitting{position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:layout style}
     `;
 
     function barcodeSvg(code,availableWidth) {
@@ -38,24 +45,59 @@ window.nsPosLabels=(()=>{
         return svg;
     }
 
-    function createLabel(product,size,mode,currency,shopName) {
+    function createLabel(product,size,mode,currency,shopName,fittingArea) {
         const label=element('article',undefined,'ns-print-label');
         label.style.setProperty('--label-width',size.width+'mm');
         label.style.setProperty('--label-height',size.height+'mm');
-        const scale=Math.min(1,size.height/25);
-        label.style.setProperty('--label-spacing',(.55*scale)+'mm');
-        label.style.setProperty('--label-bars',(7*scale)+'mm');
-        for(const [name,points] of [['shop',8],['name',8],['price',12],['code',7]])
-            label.style.setProperty('--label-'+name+'-font',(points*scale)+'pt');
-        label.append(element('div',shopName,'ns-label-shop'),element('div',product.name,'ns-label-name'));
+        const scale=Math.min(1,size.width/50,size.height/28);
+        const paddingX=Math.min(2,size.width*.035),paddingY=Math.min(1.4,size.height*.045);
+        const gap=Math.max(.2,.48*scale);
+        label.style.setProperty('--label-pad-x',paddingX+'mm');
+        label.style.setProperty('--label-pad-y',paddingY+'mm');
+        label.style.setProperty('--label-spacing',gap+'mm');
+        label.style.setProperty('--label-bars',Math.max(3.4,7*scale)+'mm');
+        const shop=element('div',shopName,'ns-label-shop');
+        const title=element('div',product.name,'ns-label-name');
+        label.append(shop,title);
+        const singleLines=[[shop,'shop',Math.max(4.5,8*scale)]];
         if(mode!=='barcode') {
             const value=Number(product.price);
             if(product.price==null||!Number.isFinite(value)||value<0) throw Error('No valid selling price saved');
-            label.append(element('div',currency+' '+number.format(value),'ns-label-price'));
+            const price=element('div',currency+' '+number.format(value),'ns-label-price');
+            singleLines.push([price,'price',Math.max(5.5,12*scale)]);
+            label.append(price);
         }
         if(mode!=='price') {
             const code=String(product.barcode??'');
-            label.append(barcodeSvg(code,size.width-4),element('div',code,'ns-label-code'));
+            const digits=element('div',code,'ns-label-code');
+            singleLines.push([digits,'code',Math.max(4.5,7*scale)]);
+            label.append(barcodeSvg(code,size.width-2*paddingX),digits);
+        }
+        fittingArea.append(label);
+        try {
+            for(const [line,name,points] of singleLines) {
+                const font='--label-'+name+'-font';
+                label.style.setProperty(font,points+'pt');
+                if(line.scrollWidth>line.clientWidth&&line.clientWidth>0) {
+                    const fitted=points*line.clientWidth/line.scrollWidth;
+                    label.style.setProperty(font,(fitted*.98)+'pt');
+                }
+            }
+            const mmToPx=96/25.4;
+            const otherHeight=[...label.children].reduce((height,child)=>
+                height+(child===title?0:child.getBoundingClientRect().height),0);
+            const titleSpace=(size.height-2*paddingY-(label.children.length-1)*gap)*mmToPx-otherHeight;
+            let points=Math.max(4.5,8*scale);
+            for(;;) {
+                label.style.setProperty('--label-name-font',points+'pt');
+                const lines=Math.max(1,Math.floor((titleSpace+.25)/(points*96/72*1.18)));
+                label.style.setProperty('--label-name-lines',lines);
+                if(title.scrollHeight<=title.clientHeight+1&&title.clientHeight<=titleSpace+1)break;
+                if(points<=3.5) throw Error('Product title does not fit. Choose a larger label');
+                points=Math.max(3.5,points-.25);
+            }
+        } finally {
+            label.remove();
         }
         return label;
     }
@@ -69,7 +111,11 @@ window.nsPosLabels=(()=>{
         const toolbar=doc.createElement('header');
         const printButton=doc.createElement('button');
         printButton.type='button';printButton.textContent='Print labels';
-        printButton.onclick=()=>popup.print();
+        let printRequested=false;
+        printButton.onclick=()=>{
+            printRequested=true;
+            popup.print();
+        };
         toolbar.append(printButton,doc.createTextNode(' Use 100% scale or Actual size. Turn off print headers and footers.'));
         const capacity=columns*rowsPerSheet;
         const style=doc.createElement('style');
@@ -95,11 +141,44 @@ window.nsPosLabels=(()=>{
         }
         doc.body.append(toolbar,pages);
         popup.focus();
-        popup.requestAnimationFrame(()=>{if(!popup.closed)popup.print();});
+        doc.body.getBoundingClientRect();
+        let fontTimeout;
+        Promise.race([doc.fonts.ready,new Promise(resolve=>{fontTimeout=setTimeout(resolve,2000);})]).then(()=>{
+            clearTimeout(fontTimeout);
+            if(!popup.closed&&!printRequested)printButton.click();
+        });
     }
 
-    function render(body,{items,currency,stockOnly=false,initial=null,allowStock=false,shop=''}) {
+    function receiptProducts(items,receipt) {
+        const byId=new Map(items.map(item=>[String(item.id),item]));
+        return receipt.lines.map(line=>{
+            const id=String(line.item);
+            const item=byId.get(id);
+            return {...item,id,name:item?.name||line.name,receiptQty:Number(line.qty),receiptPrice:line.sale_price};
+        });
+    }
+
+    function batchRows(rows,index) {
+        let start=(index-1)*maximumLabels;
+        let remaining=maximumLabels;
+        const batch=[];
+        for(const row of rows) {
+            if(start>=row.copies) {
+                start-=row.copies;
+                continue;
+            }
+            const copies=Math.min(row.copies-start,remaining);
+            batch.push({...row,copies});
+            remaining-=copies;
+            if(!remaining)break;
+            start=0;
+        }
+        return batch;
+    }
+
+    function render(body,{items,currency,stockOnly=false,initial=null,allowStock=false,shop='',receipt=null}) {
         const heading=element('h2','Price and barcode labels');
+        const catalog=receipt?receiptProducts(items,receipt):items;
         const layout=element('div',undefined,'ns-label-layout');
         const settings=element('section',undefined,'pos-panel ns-label-settings');
         const products=element('section',undefined,'pos-panel ns-label-products');
@@ -111,6 +190,7 @@ window.nsPosLabels=(()=>{
         const sources=select([['All products and services','all'],...(allowStock?[['Tracked stock only','stock']]:[])]);
         sources.value=stockOnly&&allowStock?'stock':'all';
         const mode=select([['Price and barcode','both'],['Price only','price'],['Barcode only','barcode']]);
+        const priceSource=select([['Current selling price','current'],['Selling price recorded on GRN','receipt']]);
         const shopName=element('input');shopName.maxLength=120;shopName.value=String(shop||'').slice(0,120);
         const paper=select([['A4 sheet','a4'],['A5 sheet','a5'],['Letter sheet','letter'],
             ['Thermal label roll','thermal'],['Custom paper','custom']]);
@@ -159,31 +239,59 @@ window.nsPosLabels=(()=>{
         const results=element('p',undefined,'ns-label-results');
         const more=action('Show more',()=>{visibleLimit+=25;renderItems();});
         const style=element('style',labelStyles);
+        const fittingArea=element('div',undefined,'ns-label-fitting');
+        fittingArea.setAttribute('aria-hidden','true');
         const selected=new Map(initial?[[String(initial.id),{item:initial,copies:1}]]:[]);
+        function useReceiptQuantities() {
+            selected.clear();
+            for(const item of catalog) {
+                const qty=item.receiptQty;
+                selected.set(String(item.id),{item,copies:Number.isSafeInteger(qty)&&qty>0?qty:null});
+            }
+        }
+        if(receipt) useReceiptQuantities();
         const currencyCode=String(currency||'LKR').trim().slice(0,8)||'LKR';
-        let visibleLimit=25,printable=[],printLayout;
-        const print=action('Print labels',()=>printLabels(printable,printLayout),'p');
-        const clear=action('Clear selection',()=>{selected.clear();renderItems();updatePreview();});
+        let visibleLimit=25,printable=[],printLayout,waitingForFonts;
+        const batch=element('input');
+        batch.type='number';batch.min='1';batch.step='1';batch.value='1';
+        const batchField=field('Print batch (up to '+maximumLabels+' labels)',batch);
+        batchField.hidden=true;
+        const print=action('Print labels',()=>printLabels(receipt?batchRows(printable,batch.valueAsNumber):printable,printLayout),'p');
+        function resetBatch() {batch.value='1';updatePreview();}
+        const clear=action('Clear selection',()=>{selected.clear();renderItems();resetBatch();});
         const buttons=element('div',undefined,'pos-action-group');
         buttons.append(print,clear);
         for(const [label,control] of [['Shop name on labels',shopName],['Label content',mode],['Label size',sizeSelect],['Paper',paper]])
             controls.append(field(label,control));
+        if(receipt) {
+            controls.append(field('Price on labels',priceSource),batchField);
+            buttons.append(action('Use GRN quantities',()=>{useReceiptQuantities();renderItems();resetBatch();}));
+        }
         controls.append(...labelFields,...paperFields,...margins.map((control,index)=>
             field(['Top margin (mm)','Right margin (mm)','Bottom margin (mm)','Left margin (mm)'][index],control)),...gapFields);
         settings.append(element('h3','Print settings'),controls,buttons,status);
         const productFilters=element('div',undefined,'pos-filters');
-        productFilters.append(field('Find products or services',search),field('Catalog',sources));
+        productFilters.append(field(receipt?'Find products on this GRN':'Find products or services',search));
+        if(!receipt) productFilters.append(field('Catalog',sources));
         products.append(element('h3','Select labels'),productFilters,results,list,more);
         preview.append(element('h3','Label preview'),previewArea);
         layout.append(settings,products,preview);
-        body.append(style,heading,layout);
+        body.append(style,heading);
+        if(receipt) body.append(element('p','GRN-'+receipt.number+(receipt.supplier_name?' · '+receipt.supplier_name:'')));
+        body.append(layout,fittingArea);
 
         function updatePreview() {
-            const total=[...selected.values()].reduce((count,row)=>count+row.copies,0);
+            const total=[...selected.values()].reduce((count,row)=>count+(row.copies??0),0);
+            const batchCount=Math.max(1,Math.ceil(total/maximumLabels));
+            batch.max=String(batchCount);
+            batchField.hidden=!receipt||batchCount===1;
+            if(batchField.hidden)batch.value='1';
+            const validBatch=Number.isInteger(batch.valueAsNumber)&&batch.validity.valid;
+            print.textContent=receipt&&batchCount>1?'Print batch':'Print labels';
             const errors=[];
             printable=[];
             previewArea.replaceChildren();
-            clear.disabled=!total;
+            clear.disabled=!selected.size;
             try {
                 printLayout=readLayout();
                 if(!shopName.value.trim()) throw Error('Enter a shop name for your labels');
@@ -194,7 +302,12 @@ window.nsPosLabels=(()=>{
             }
             for(const row of selected.values()) {
                 try {
-                    const label=createLabel(row.item,printLayout.size,mode.value,currencyCode,shopName.value.trim());
+                    if(row.copies===null) throw Error('Enter a whole-number label count for the received quantity ('+row.item.receiptQty+')');
+                    const recorded=receipt&&priceSource.value==='receipt';
+                    if(recorded&&mode.value!=='barcode'&&row.item.receiptPrice==null)
+                        throw Error('No selling price was recorded on this GRN. Choose Current selling price');
+                    const item=recorded?{...row.item,price:row.item.receiptPrice}:row.item;
+                    const label=createLabel(item,printLayout.size,mode.value,currencyCode,shopName.value.trim(),fittingArea);
                     printable.push({label,copies:row.copies});
                     if(previewArea.children.length<6) previewArea.append(label.cloneNode(true));
                 } catch(error) {
@@ -202,16 +315,24 @@ window.nsPosLabels=(()=>{
                 }
             }
             if(!selected.size) previewArea.append(element('p','Select products to preview their labels.'));
+            if(document.fonts.status==='loading'&&!waitingForFonts) {
+                waitingForFonts=document.fonts.ready;
+                waitingForFonts.then(()=>{
+                    waitingForFonts=null;
+                    if(body.isConnected) updatePreview();
+                });
+            }
             status.textContent=errors.length?errors.slice(0,2).join(' ')+(errors.length>2?' '+(errors.length-2)+' more item(s) need attention.':''):
-                total>maximumLabels?'Select up to '+maximumLabels+' labels per print job.':
-                    total?total+' label'+(total===1?'':'s')+' ready · '+printLayout.columns+' × '+printLayout.rowsPerSheet+' per page. Print at 100% scale.':'Choose at least one product.';
-            print.disabled=!total||total>maximumLabels||errors.length>0;
-            clear.disabled=!total;
+                !receipt&&total>maximumLabels?'Select up to '+maximumLabels+' labels per print job.':
+                    !validBatch?'Choose a batch from 1 to '+batchCount+'.':
+                    total?total+' label'+(total===1?'':'s')+' ready · '+printLayout.columns+' × '+printLayout.rowsPerSheet+' per page.'+
+                        (batchCount>1?' Batch '+batch.value+' of '+batchCount+'.':'')+' Print at 100% scale.':'Choose at least one product.';
+            print.disabled=!total||(!receipt&&total>maximumLabels)||!validBatch||errors.length>0||Boolean(waitingForFonts);
         }
 
         function renderItems() {
             const term=search.value.trim().toLocaleLowerCase();
-            const available=items.filter(item=>(sources.value!=='stock'||item.tracked)&&
+            const available=catalog.filter(item=>(receipt||sources.value!=='stock'||item.tracked)&&
                 [item.name,item.barcode,item.category].some(value=>String(value??'').toLocaleLowerCase().includes(term)));
             const visible=available.slice(0,visibleLimit);
             const rows=visible.map(item=>{
@@ -221,30 +342,36 @@ window.nsPosLabels=(()=>{
                 checkbox.checked=selected.has(id);
                 checkbox.setAttribute('aria-label','Select '+item.name);
                 const copies=element('input');
-                copies.type='number';copies.min='1';copies.max=maximumLabels;copies.step='1';
-                copies.disabled=!checkbox.checked;copies.value=selected.get(id)?.copies??1;
+                copies.type='number';copies.min='1';copies.max=receipt?maximumReceiptCopies:maximumLabels;copies.step='1';
+                copies.disabled=!checkbox.checked;
+                copies.value=selected.has(id)?selected.get(id).copies??'':1;
                 copies.setAttribute('aria-label','Copies for '+item.name);
                 checkbox.onchange=()=>{
                     if(checkbox.checked) selected.set(id,{item,copies:copies.valueAsNumber||1});
                     else selected.delete(id);
                     copies.disabled=!checkbox.checked;
-                    updatePreview();
+                    resetBatch();
                 };
                 copies.onchange=()=>{
-                    copies.value=String(Math.max(1,Math.min(maximumLabels,Math.trunc(copies.valueAsNumber)||1)));
-                    if(selected.has(id)) selected.get(id).copies=Number(copies.value);
-                    updatePreview();
+                    if(!receipt) copies.value=String(Math.max(1,Math.min(+copies.max,Math.trunc(copies.valueAsNumber)||1)));
+                    if(selected.has(id)) selected.get(id).copies=copies.validity.valid&&Number.isInteger(copies.valueAsNumber)
+                        ?copies.valueAsNumber:null;
+                    resetBatch();
                 };
+                const price=receipt&&priceSource.value==='receipt'?item.receiptPrice:item.price;
                 return [checkbox,item.name+(item.active===false?' (inactive)':''),item.barcode||'—',
-                    item.price==null?'—':currencyCode+' '+number.format(item.price),copies];
+                    price==null?'—':currencyCode+' '+number.format(price),
+                    ...(receipt?[item.receiptQty]:[]),copies];
             });
             list.replaceChildren();
-            if(rows.length) list.append(table(['Select','Product or service','Barcode','Selling price','Copies'],rows));
+            if(rows.length) list.append(table(['Select','Product or service','Barcode','Selling price',...(receipt?['Received quantity']:[]),'Copies'],rows));
             results.textContent=rows.length?rows.length+' of '+available.length+' results':'No matching products or services.';
             more.hidden=available.length<=visibleLimit;
         }
         search.addEventListener('input',()=>{visibleLimit=25;renderItems();});
         sources.addEventListener('change',()=>{visibleLimit=25;renderItems();});
+        priceSource.addEventListener('change',()=>{renderItems();updatePreview();});
+        batch.addEventListener('input',updatePreview);
         for(const control of [mode,sizeSelect,paper]) control.addEventListener('change',updatePreview);
         for(const control of [shopName,labelWidth,labelHeight,paperWidth,paperHeight,...margins,gapX,gapY])
             control.addEventListener('input',updatePreview);

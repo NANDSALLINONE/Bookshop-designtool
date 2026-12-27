@@ -423,6 +423,7 @@ function inventory(body) {
     return nsPosTools.inventory(body,{
         items,shop:cfg.name||me.shop,currency:cfg.currency||'LKR',
         labels:item=>show('labels',{stockOnly:true,initial:item}),
+        grnLabels:receipt=>show('labels',{receipt}),
         reload:async()=>{await refresh();if(current==='stock'&&body.isConnected)show('stock');}
     });
 }
