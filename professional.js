@@ -150,6 +150,15 @@
         }
         entry.querySelector('h3').remove();
         const changeFonts = button('Change fonts', () => show('Typography', true));
+        function editPrintedLabelFont(key) {
+            if (!schoolLabelSettings()) return;
+            $('school-format-part').value = 'caption';
+            if (key) $('school-format-field').value = key;
+            $('school-field-formatting').parentElement.open = true;
+            paintSchoolFieldControls();
+            show('Typography');
+            $(key ? 'school-format-font' : 'school-format-field').focus();
+        }
         panes.Content.append(changeFonts, entry);
         const fontHelp = element('small', '', 'For Sinhala Unicode, use Noto Sans Sinhala. For legacy text, select the font used to type it.');
         const fontStatus = element('small', 'font-catalog-status');
@@ -157,7 +166,7 @@
         fontStatus.hidden = true;
         panes.Typography.append(fontHelp, fontStatus);
         if (kind === 'rows') {
-            const [panel, lineFonts] = details('Fonts by line', 'sticker-line-fonts');
+            const [panel, lineFonts] = details('Default fonts by line', 'sticker-line-fonts');
             panel.open = true;
             for (const key of stickerLineKeys) {
                 const label = element('label');
@@ -202,7 +211,7 @@
             addSelect(options, 'sticker-label-separator', 'Field separator', [
                 [':', 'Colon (:)'], ['-', 'Dash (-)']
             ], refreshStickerFormat);
-            options.append(button('Format school fields', () => show('Typography', true)));
+            options.append(button('Edit printed label fonts', () => editPrintedLabelFont()));
             format.append(options);
             panes.Content.prepend(format);
             const [schoolPanel, schoolFields] = details('School field formatting', 'school-field-formatting');
@@ -210,7 +219,7 @@
             schoolPanel.hidden = true;
             addSelect(schoolFields, 'school-format-field', 'Field', [], paintSchoolFieldControls);
             addSelect(schoolFields, 'school-format-part', 'Format', [
-                ['value', 'Entered text'], ['caption', 'Printed field label']
+                ['caption', 'Printed label on the left'], ['value', 'Entered text on the right']
             ], paintSchoolFieldControls);
             addSelect(schoolFields, 'school-format-font', 'Font', [],
                 event => changeSchoolFieldStyle('font',event.target.value));
@@ -286,7 +295,8 @@
             ? 'Select a text area to move or resize it.'
             : 'Drag a shape to position that copy. Resize changes all copies of its row.');
         work.querySelector('.zoom-bar').append(tip);
-        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus, changeFonts, actions:tools};
+        const editor = {section, side, heading, undo, redo, box, kind, show, toggleFocus, changeFonts,
+            editPrintedLabelFont, actions:tools};
         editors[view] = editor;
         return editor;
     }
@@ -617,7 +627,7 @@
             const model=getGeometry();
             if (!model) return;
             drag={x:e.clientX,y:e.clientY,model,resize,rect:layer.getBoundingClientRect(),pointer:e.pointerId,
-                textLine:e.target.closest('[data-text-layer]')};
+                textTarget:e.target.closest('[data-school-caption]') || e.target.closest('[data-text-layer]')};
             editor.box.setPointerCapture(e.pointerId);
             editor.box.classList.add('dragging');
         });
@@ -644,12 +654,12 @@
                 commit(result,m,gesture.resize);
             } else drawFrame();
             editor.clearCanvasSnap();
-            const line = e.type === 'pointerup' && !gesture.next && gesture.textLine;
-            if (line && lastTextClick?.line === line && e.timeStamp - lastTextClick.time < 450) {
+            const textTarget = e.type === 'pointerup' && !gesture.next && gesture.textTarget;
+            if (textTarget && lastTextClick?.target === textTarget && e.timeStamp - lastTextClick.time < 450) {
                 lastTextClick = null;
-                line.dispatchEvent(new Event('ns-canvas-edit-text', {bubbles:true}));
+                textTarget.dispatchEvent(new Event('ns-canvas-edit-text', {bubbles:true}));
             } else {
-                lastTextClick = line ? {line, time:e.timeStamp} : null;
+                lastTextClick = textTarget ? {target:textTarget, time:e.timeStamp} : null;
             }
         }
         for(const event of ['pointerup','pointercancel','lostpointercapture'])editor.box.addEventListener(event,finish);

@@ -88,6 +88,10 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         if (!row) return;
         // Double-click also works in Move mode after the pointer gesture ends.
         if (rowIndex() !== Number(item.dataset.row)) selectRow('rows', Number(item.dataset.row));
+        if (event.target.closest('[data-school-caption]')) {
+            editor.editPrintedLabelFont(line.dataset.textLayer);
+            return;
+        }
         openText(row, line.dataset.textLayer);
     }
     box.addEventListener('click', event => {

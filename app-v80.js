@@ -321,6 +321,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
             d.style.lineHeight = '1.25';
             if (label) {
                 const caption = document.createElement('strong');
+                caption.dataset.schoolCaption = '';
                 caption.lang = schoolLabel.language;
                 caption.textContent = label;
                 const separator = document.createElement('span');
