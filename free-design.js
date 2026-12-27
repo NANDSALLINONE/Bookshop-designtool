@@ -17,11 +17,11 @@ window.nsFreeDesign = (() => {
         dsn: ['Templates', 'Browse sticker and cover page designs', '⊞'],
         shapes: ['Shapes Print', 'Lay out shapes and numbered print sheets', '◇']
     };
-    const limit = 50, maxPages = 20;
+    const limit = 50, maxPages = 20, maxPathNodes = 500;
     const maximumSide=6000, maximumPixels=24000000, dpi=300, gridStep=32;
     const units={mm:1,cm:10,in:25.4,px:25.4/dpi};
     const imageFits=[['stretch','Stretch'],['contain','Fit inside'],['cover','Fill and crop']];
-    const shapeLayer=layer=>layer.type==='rectangle'||layer.type==='ellipse';
+    const shapeLayer=layer=>['rectangle','ellipse','path'].includes(layer.type);
     const validCanvas=(width,height)=>[width,height].every(n=>Number.isInteger(n)&&n>=64&&n<=maximumSide)&&width*height<=maximumPixels;
     const make = (tag, label, cls) => {
         const el = document.createElement(tag);
@@ -94,11 +94,14 @@ window.nsFreeDesign = (() => {
             mmHeight: value(project.mmHeight, 5, 1500, project.height / 300 * 25.4),
             color: safeColor(project.color, '#ffffff'), transparent: Boolean(project.transparent),
             pages: pages.map(page=>({layers:page.layers.map(layer => {
-                if (!layer || !['text','image','rectangle','ellipse','line'].includes(layer.type)) throw Error('This project contains an invalid layer.');
+                if (!layer || !['text','image','rectangle','ellipse','line','path'].includes(layer.type)) throw Error('This project contains an invalid layer.');
                 const result = {id:newId(), name:String(layer.name || layer.type).slice(0,100), type:layer.type,
                     x:value(layer.x,-24000,24000,0), y:value(layer.y,-24000,24000,0), w:value(layer.w,12,24000,100), h:value(layer.h,12,24000,100),
                     angle:value(layer.angle,-360,360,0), opacity:value(layer.opacity,0,1,1), hidden:Boolean(layer.hidden), locked:Boolean(layer.locked),
                     color:safeColor(layer.color,'#244665'), flippedX:Boolean(layer.flippedX), flippedY:Boolean(layer.flippedY)};
+                Object.assign(result,{shadow:Boolean(layer.shadow),shadowColor:safeColor(layer.shadowColor,'#000000'),
+                    shadowBlur:value(layer.shadowBlur,0,200,14),shadowX:value(layer.shadowX,-200,200,8),
+                    shadowY:value(layer.shadowY,-200,200,12),shadowOpacity:value(layer.shadowOpacity,0,1,.35)});
                 if (layer.type === 'image') {
                     if (typeof layer.src !== 'string' || layer.src.length > 26000000 || !imageData.test(layer.src))
                         throw Error('This project contains an unsupported image.');
@@ -110,11 +113,22 @@ window.nsFreeDesign = (() => {
                     bold:Boolean(layer.bold), italic:Boolean(layer.italic), underline:Boolean(layer.underline),
                     lineSpacing:value(layer.lineSpacing,.8,3,1.22),
                     align:['left','center','right'].includes(layer.align)?layer.align:'left'});
-                if (shapeLayer(layer)) Object.assign(result, {
-                    gradient:Boolean(layer.gradient), gradientColor:safeColor(layer.gradientColor,'#8b7be8'),
-                    gradientAngle:value(layer.gradientAngle,0,360,0), cornerRadius:value(layer.cornerRadius,0,12000,0),
+                if (layer.type!=='line') Object.assign(result,{
                     strokeColor:safeColor(layer.strokeColor,'#192744'), strokeWidth:value(layer.strokeWidth,0,1000,0)
                 });
+                if (shapeLayer(layer)) Object.assign(result, {
+                    gradient:Boolean(layer.gradient), gradientColor:safeColor(layer.gradientColor,'#8b7be8'),
+                    gradientAngle:value(layer.gradientAngle,0,360,0), cornerRadius:value(layer.cornerRadius,0,12000,0)
+                });
+                if(layer.type==='path') {
+                    result.closed=Boolean(layer.closed);
+                    if(!Array.isArray(layer.nodes)||layer.nodes.length<(result.closed?3:2)||layer.nodes.length>maxPathNodes)
+                        throw Error('This project contains an invalid path.');
+                    result.nodes=layer.nodes.map(node=>({
+                        x:value(node?.x,0,1),y:value(node?.y,0,1),
+                        dx:value(node?.dx,-1,1,0),dy:value(node?.dy,-1,1,0)
+                    }));
+                }
                 return result;
             })}))
         };
@@ -134,6 +148,24 @@ window.nsFreeDesign = (() => {
         const [dx,dy] = rotate(layer.w / 2, layer.h / 2, radians(layer.angle));
         return [layer.x+layer.w/2+dx, layer.y+layer.h/2+dy];
     };
+    function tracePath(ctx,nodes,closed) {
+        const [first]=nodes;
+        ctx.moveTo(first.x,first.y);
+        const end=nodes.length+(closed?1:0);
+        for(let i=1;i<end;i++) {
+            const a=nodes[i-1],b=nodes[i%nodes.length];
+            ctx.bezierCurveTo(a.x+a.dx,a.y+a.dy,b.x-b.dx,b.y-b.dy,b.x,b.y);
+        }
+        if(closed)ctx.closePath();
+    }
+    function insideLasso(x,y,points) {
+        let inside=false;
+        for(let i=0,j=points.length-1;i<points.length;j=i++) {
+            const [a,b]=points[i],[c,d]=points[j];
+            if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a) inside=!inside;
+        }
+        return inside;
+    }
     const editors=new WeakMap();
 
     function mount(root, key, back, preset) {
@@ -145,9 +177,13 @@ window.nsFreeDesign = (() => {
             pages:doc.pages.map((page,n)=>n===index?{...page,layers:items}:page)});
         const snapshot=()=>({project,selection,pageIndex});
         let tool='select', space=false, pan, gridVisible=false, snap=false, autoSelect=true, multiSelect=false;
-        let alignTarget='selection';
+        let alignTarget='selection',easyMode=true,transformExpanded=false,lasso,penPointer,penNodes=[],penHover=null;
         const preferenceKey='ns-design-auto-select:'+key;
-        try {autoSelect=localStorage.getItem(preferenceKey)!=='off';} catch {}
+        const easyPreference='ns-design-easy-mode:'+key;
+        try {
+            autoSelect=localStorage.getItem(preferenceKey)!=='off';
+            easyMode=localStorage.getItem(easyPreference)!=='off';
+        } catch {}
         const stack = make('div', '', 'fd-stack');
         const inspector = make('div', '', 'fd-properties');
         const sheet = make('canvas');
@@ -257,7 +293,7 @@ window.nsFreeDesign = (() => {
                 if(data?.format!=='ns-free-design'||![1,2].includes(data.version)) throw Error('Choose an N&S Free Design project.');
                 const loaded=normalize(data.design);
                 if(project.pages.some(page=>page.layers.length)&&!window.confirm('Replace the current artwork? Save the project first if you want to keep a separate copy.')) return;
-                epoch++;
+                clearDrawing(false);epoch++;
                 commit(loaded,[],0);
                 report('Artwork opened.');
             } catch(error) {report(error instanceof SyntaxError?'This file is not a valid artwork project.':error.message);}
@@ -266,18 +302,53 @@ window.nsFreeDesign = (() => {
         selectTool.setAttribute('aria-keyshortcuts','V');
         const panTool=button('Hand',()=>useTool('hand'),'hand');
         panTool.setAttribute('aria-keyshortcuts','H');
-        rail.append(selectTool,panTool,button('+ Text',()=>{useTool('select');add('text');},'text'),
+        const lassoTool=button('Lasso',()=>useTool('lasso'),'lasso');
+        lassoTool.setAttribute('aria-keyshortcuts','L');
+        const penTool=button('Pen',()=>useTool('pen'),'pen');
+        penTool.setAttribute('aria-keyshortcuts','P');
+        rail.append(selectTool,lassoTool,penTool,panTool,button('+ Text',()=>{useTool('select');add('text');},'text'),
             button('+ Image',()=>{useTool('select');pick.click();},'image'),
             button('+ Rectangle',()=>{useTool('select');add('rectangle');},'rectangle'),
             button('+ Ellipse',()=>{useTool('select');add('ellipse');},'ellipse'),
             button('+ Line',()=>{useTool('select');add('line');},'line'));
+        const toolContext=make('div','','fd-contextual');
+        const toolHint=make('span','','fd-tool-hint');
+        const penActions=make('div','','fd-buttons');
+        const finishPen=button('Finish path',()=>completePath(false));
+        const closePen=button('Close path',()=>completePath(true));
+        penActions.append(finishPen,closePen,button('Cancel path',clearDrawing));
+        const rotateActions=make('div','','fd-rotate-actions');
+        rotateActions.setAttribute('role','group');
+        rotateActions.setAttribute('aria-label','Layer rotation');
+        const angleField=field(rotateActions,'Rotate (°)',input('number',0,-360,360),angle=>rotateSelected(Number(angle)));
+        rotateActions.append(button('−15°',()=>rotateSelected(activeLayer().angle-15),'rotate-left'),
+            button('+15°',()=>rotateSelected(activeLayer().angle+15),'rotate-right'));
+        toolContext.append(toolHint,penActions,rotateActions);
+        toolbar.append(toolContext);
+        function updateToolOptions() {
+            const current=activeLayer();
+            const artworkTool=tool==='lasso'||tool==='pen';
+            toolHint.textContent=tool==='lasso'?'Draw around layer centers to select them. Hold Shift to add to the selection.':
+                tool==='pen'?'Click for corners, drag for curves, then finish or close the path.':'';
+            toolHint.hidden=!artworkTool;
+            penActions.hidden=tool!=='pen';
+            finishPen.disabled=penNodes.length<2;
+            closePen.disabled=penNodes.length<3;
+            rotateActions.hidden=tool!=='select'||selection.length!==1||!current||current.locked;
+            angleField.value=current?Math.round(current.angle*10)/10:0;
+            toolContext.hidden=!artworkTool&&rotateActions.hidden;
+        }
         function useTool(mode) {
+            if(mode!==tool) clearDrawing();
             tool=mode;
             selectTool.setAttribute('aria-pressed',String(mode==='select'));
             panTool.setAttribute('aria-pressed',String(mode==='hand'));
+            lassoTool.setAttribute('aria-pressed',String(mode==='lasso'));
+            penTool.setAttribute('aria-pressed',String(mode==='pen'));
             stage.classList.toggle('fd-hand',mode==='hand'||space);
+            stage.classList.toggle('fd-drawing',mode==='lasso'||mode==='pen');
+            updateToolOptions();
         }
-        useTool('select');
         function togglePanel(label,element,icon,cls) {
             const control=button(label,()=>{
                 const hidden=layout.classList.toggle(cls);
@@ -290,19 +361,31 @@ window.nsFreeDesign = (() => {
         }
         const undoButton=button('Undo',()=>step(undo,redo),'undo'),redoButton=button('Redo',()=>step(redo,undo),'redo');
         const printButton=button('Print',printArtwork,'print');
+        const easyButton=button('Easy mode',()=>{
+            easyMode=!easyMode;
+            easyButton.setAttribute('aria-pressed',String(easyMode));
+            viewPanel.open=!easyMode;
+            try {localStorage.setItem(easyPreference,easyMode?'on':'off');} catch {}
+            render();
+        });
+        easyButton.setAttribute('aria-pressed',String(easyMode));
         actions.append(button('All tools',back,'templates'),button('New',()=>newProject(presetPicker.value),'add'),
             button('Open project',()=>open.click(),'folder'),button('Save project',saveProject,'save'),undoButton,redoButton,
-            printButton,togglePanel('Tools',rail,'tools','fd-tools-hidden'),
+            printButton,easyButton,togglePanel('Tools',rail,'tools','fd-tools-hidden'),
             togglePanel('Properties',sidebar,'properties','fd-panels-hidden'),pick,open);
         const auto=input('checkbox',autoSelect);
         const grid=input('checkbox',gridVisible), snapControl=input('checkbox',snap);
-        field(options,'Auto-select layer',auto,checked=>{
+        const viewFields=make('div','','fd-view-fields');
+        const viewPanel=make('details','','fd-view-options');
+        viewPanel.open=!easyMode;
+        viewPanel.append(make('summary','View options'),viewFields);
+        field(viewFields,'Auto-select layer',auto,checked=>{
             autoSelect=checked;
             try {localStorage.setItem(preferenceKey,checked?'on':'off');} catch {}
         });
-        field(options,'Show grid',grid,checked=>{gridVisible=checked;drawPreview();});
-        field(options,'Snap to grid',snapControl,checked=>{snap=checked;});
-        options.append(button('Canvas size',()=>canvasDialog(false),'canvas'));
+        field(viewFields,'Show grid',grid,checked=>{gridVisible=checked;drawPreview();});
+        field(viewFields,'Snap to grid',snapControl,checked=>{snap=checked;});
+        options.append(button('Canvas size',()=>canvasDialog(false),'canvas'),viewPanel);
         const prev=button('‹',()=>selectPage(pageIndex-1)), next=button('›',()=>selectPage(pageIndex+1));
         prev.setAttribute('aria-label','Previous page');
         next.setAttribute('aria-label','Next page');
@@ -360,9 +443,11 @@ window.nsFreeDesign = (() => {
         function updated() { render(); scheduleSave(); }
         function selectPage(index) {
             if(index<0||index>=project.pages.length||gesture)return;
+            clearDrawing(false);
             pageIndex=index;selection=[];render();stage.scrollTo(0,0);
         }
         function commit(next, ids=selection, index=pageIndex) {
+            if(index!==pageIndex||next.pages.length!==project.pages.length) clearDrawing(false);
             undo.push(snapshot());
             if(undo.length>35) undo.shift();
             redo.length=0;
@@ -371,6 +456,7 @@ window.nsFreeDesign = (() => {
         }
         function step(from,to) {
             if(!from.length||gesture) return;
+            clearDrawing(false);
             to.push(snapshot());
             ({project,selection,pageIndex}=from.pop());
             updated();
@@ -391,7 +477,7 @@ window.nsFreeDesign = (() => {
         function add(type, details={}) {
             if(layers().length>=limit) throw Error('This artwork has reached 50 layers.');
             const w=details.w||project.width*.46,h=details.h||Math.max(12,project.height*(type==='text'?.22:type==='line'?.015:.35));
-            const layer={id:newId(),type,name:{image:'Image',text:'Text',ellipse:'Ellipse',rectangle:'Rectangle',line:'Line'}[type],
+            const layer={id:newId(),type,name:{image:'Image',text:'Text',ellipse:'Ellipse',rectangle:'Rectangle',line:'Line',path:'Pen path'}[type],
                 x:(project.width-w)/2,y:(project.height-h)/2,w,h,angle:0,opacity:1,hidden:false,locked:false,
                 text:'Add your text',font:'Arial',fontSize:Math.round(project.width*.055),bold:false,align:'left',color:'#244665',...details};
             commit(withLayers([...layers(),layer]),[layer.id]);
@@ -399,7 +485,7 @@ window.nsFreeDesign = (() => {
         }
         function replaceProject(next) {
             if(project.pages.some(page=>page.layers.length)&&!window.confirm('Start a new artwork? Save the current project first if you want to keep a separate copy.'))return false;
-            epoch++;autoFit=true;commit(next,[],0);
+            clearDrawing(false);epoch++;autoFit=true;commit(next,[],0);
             stage.scrollTo(0,0);
             report('New artwork. Undo restores the previous project.');
             return true;
@@ -461,10 +547,12 @@ window.nsFreeDesign = (() => {
                 ...layer,x:value(layer.x*scale+dx,-24000,24000),y:value(layer.y*scale+dy,-24000,24000),
                 w:value(layer.w*scale,12,24000),h:value(layer.h*scale,12,24000),
                 ...(layer.type==='text'?{fontSize:value(layer.fontSize*scale,8,1000)}:{}),
-                ...(shapeLayer(layer)?{cornerRadius:value((layer.cornerRadius||0)*scale,0,12000),
-                    strokeWidth:value((layer.strokeWidth||0)*scale,0,1000)}:{})
+                ...(shapeLayer(layer)?{cornerRadius:value((layer.cornerRadius||0)*scale,0,12000)}:{}),
+                ...(layer.type!=='line'?{strokeWidth:value((layer.strokeWidth||0)*scale,0,1000)}:{}),
+                ...(layer.shadow?{shadowBlur:value((layer.shadowBlur??14)*scale,0,200),
+                    shadowX:value((layer.shadowX??8)*scale,-200,200),shadowY:value((layer.shadowY??12)*scale,-200,200)}:{})
             }))}));
-            epoch++;autoFit=true;
+            clearDrawing(false);epoch++;autoFit=true;
             commit({...project,...size,pages});
             stage.scrollTo(0,0);
             report('Canvas resized on all pages.');
@@ -534,6 +622,26 @@ window.nsFreeDesign = (() => {
             if(!ids.size)return;
             commit(withLayers(layers().filter(item=>!ids.has(item.id))),selection.filter(id=>!ids.has(id)));
         }
+        function rotateSelected(angle) {
+            const layer=activeLayer();
+            if(selection.length===1&&layer&&!layer.locked&&Number.isFinite(angle))
+                patch(layer.id,{angle:((angle%360)+360)%360});
+        }
+        function clearDrawing(redraw=true) {
+            lasso=null;penPointer=null;penNodes=[];penHover=null;
+            if(redraw!==false){updateToolOptions();drawPreview();}
+        }
+        function completePath(closed) {
+            if(penNodes.length<(closed?3:2)||penPointer)return;
+            if(layers().length>=limit) throw Error('This page supports up to 50 layers.');
+            const xs=penNodes.flatMap(node=>[node.x-node.dx,node.x+node.dx]);
+            const ys=penNodes.flatMap(node=>[node.y-node.dy,node.y+node.dy]);
+            const x=Math.min(...xs),y=Math.min(...ys);
+            const w=Math.max(12,Math.max(...xs)-x),h=Math.max(12,Math.max(...ys)-y);
+            const nodes=penNodes.map(node=>({x:(node.x-x)/w,y:(node.y-y)/h,dx:node.dx/w,dy:node.dy/h}));
+            clearDrawing(false);useTool('select');
+            add('path',{nodes,closed,x,y,w,h,strokeWidth:closed?0:Math.max(3,Math.round(project.width*.004))});
+        }
         function imageFor(src) {
             if(!images.has(src)) {
                 const img = new Image();
@@ -568,9 +676,19 @@ window.nsFreeDesign = (() => {
             }
             const scales=[w/img.naturalWidth,h/img.naturalHeight];
             const scale=layer.imageFit==='cover'?Math.max(...scales):Math.min(...scales);
-            const width=img.naturalWidth*scale,height=img.naturalHeight*scale;
-            ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
-            ctx.drawImage(img,(w-width)/2,(h-height)/2,width,height);
+            if(layer.imageFit==='cover') {
+                const width=w/scale,height=h/scale;
+                ctx.drawImage(img,(img.naturalWidth-width)/2,(img.naturalHeight-height)/2,width,height,0,0,w,h);
+            } else {
+                const width=img.naturalWidth*scale,height=img.naturalHeight*scale;
+                ctx.drawImage(img,(w-width)/2,(h-height)/2,width,height);
+            }
+        }
+        function applyStroke(ctx,layer,width=layer.strokeWidth) {
+            ctx.strokeStyle=layer.strokeColor||'#192744';
+            ctx.lineWidth=width;
+            ctx.lineJoin='round';
+            ctx.lineCap='round';
         }
         function paintShape(ctx,layer) {
             const {w,h}=layer;
@@ -583,13 +701,19 @@ window.nsFreeDesign = (() => {
                 ctx.fillStyle=fill;
             }
             ctx.beginPath();
-            if(layer.type==='ellipse') ctx.ellipse(w/2,h/2,w/2,h/2,0,0,Math.PI*2);
+            const open=layer.type==='path'&&!layer.closed;
+            if(layer.type==='path')tracePath(ctx,layer.nodes.map(node=>({
+                x:node.x*w,y:node.y*h,dx:node.dx*w,dy:node.dy*h
+            })),layer.closed);
+            else if(layer.type==='ellipse') ctx.ellipse(w/2,h/2,w/2,h/2,0,0,Math.PI*2);
             else ctx.roundRect(0,0,w,h,Math.min(layer.cornerRadius||0,w/2,h/2));
-            ctx.fill();
+            if(!open)ctx.fill();
             if(layer.strokeWidth>0) {
-                ctx.clip();
-                ctx.strokeStyle=layer.strokeColor||'#192744';
-                ctx.lineWidth=layer.strokeWidth*2;
+                if(!open) {
+                    ctx.clip();
+                    ctx.shadowColor='transparent';
+                }
+                applyStroke(ctx,layer,layer.strokeWidth*(open?1:2));
                 ctx.stroke();
             }
         }
@@ -612,9 +736,22 @@ window.nsFreeDesign = (() => {
                 ctx.translate(-layer.w/2,-layer.h/2);
                 ctx.globalAlpha=layer.opacity;
                 ctx.fillStyle=layer.color;
+                if(layer.shadow) {
+                    const alpha=Math.round((layer.shadowOpacity??.35)*255).toString(16).padStart(2,'0');
+                    ctx.shadowColor=(layer.shadowColor||'#000000')+alpha;
+                    ctx.shadowBlur=layer.shadowBlur??14;
+                    ctx.shadowOffsetX=layer.shadowX??8;
+                    ctx.shadowOffsetY=layer.shadowY??12;
+                }
                 if(layer.type==='image') {
                     const {img}=imageFor(layer.src);
                     if(img.complete&&img.naturalWidth)paintImage(ctx,layer,img);
+                    if(layer.strokeWidth>0) {
+                        const width=Math.min(layer.strokeWidth,layer.w/2,layer.h/2);
+                        ctx.shadowColor='transparent';
+                        applyStroke(ctx,layer,width);
+                        ctx.strokeRect(width/2,width/2,layer.w-width,layer.h-width);
+                    }
                 } else if(layer.type==='text') {
                     ctx.beginPath();ctx.rect(0,0,layer.w,layer.h);ctx.clip();
                     ctx.font=(layer.italic?'italic ':'')+(layer.bold?'bold ':'')+layer.fontSize+'px '+fontStack(layer.font);
@@ -623,6 +760,11 @@ window.nsFreeDesign = (() => {
                     const spacing=layer.fontSize*(layer.lineSpacing??1.22);
                     textLines(ctx,layer.text,layer.w).forEach((line,index)=>{
                         const y=index*spacing;
+                        if(y>=layer.h)return;
+                        if(layer.strokeWidth>0) {
+                            applyStroke(ctx,layer);
+                            ctx.strokeText(line,x,y);
+                        }
                         ctx.fillText(line,x,y);
                         if(layer.underline&&line) {
                             const width=ctx.measureText(line).width;
@@ -651,8 +793,34 @@ window.nsFreeDesign = (() => {
                 ctx.translate(layer.x+layer.w/2,layer.y+layer.h/2);ctx.rotate(radians(layer.angle));
                 ctx.lineWidth=2*scale;ctx.strokeStyle=layer.locked?'#db8a18':'#6755df';
                 ctx.strokeRect(-layer.w/2,-layer.h/2,layer.w,layer.h);
-                if(!layer.locked&&selection.length===1) {ctx.fillStyle='#fff';ctx.fillRect(layer.w/2-5*scale,layer.h/2-5*scale,10*scale,10*scale);
-                    ctx.strokeRect(layer.w/2-5*scale,layer.h/2-5*scale,10*scale,10*scale);}
+                if(tool==='select'&&!layer.locked&&selection.length===1) {
+                    ctx.fillStyle='#fff';
+                    ctx.fillRect(layer.w/2-5*scale,layer.h/2-5*scale,10*scale,10*scale);
+                    ctx.strokeRect(layer.w/2-5*scale,layer.h/2-5*scale,10*scale,10*scale);
+                    ctx.beginPath();ctx.moveTo(0,-layer.h/2);ctx.lineTo(0,-layer.h/2-22*scale);ctx.stroke();
+                    ctx.beginPath();ctx.arc(0,-layer.h/2-22*scale,5*scale,0,2*Math.PI);ctx.fill();ctx.stroke();
+                }
+                ctx.restore();
+            }
+            if(lasso||penNodes.length) {
+                ctx.save();
+                ctx.strokeStyle='#6755df';ctx.fillStyle='#6755df26';ctx.lineWidth=1.5*scale;
+                ctx.beginPath();
+                if(lasso) {
+                    lasso.points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+                    ctx.closePath();ctx.fill();ctx.setLineDash([4*scale,3*scale]);ctx.stroke();
+                } else {
+                    const nodes=penHover&&!penPointer?[...penNodes,penHover]:penNodes;
+                    tracePath(ctx,nodes,false);ctx.stroke();
+                    for(const node of penNodes) {
+                        ctx.fillStyle='#fff';
+                        ctx.beginPath();ctx.arc(node.x,node.y,4*scale,0,2*Math.PI);ctx.fill();ctx.stroke();
+                    }
+                    if(penPointer) {
+                        const {x,y,dx,dy}=penNodes.at(-1);
+                        ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x+dx,y+dy);ctx.stroke();
+                    }
+                }
                 ctx.restore();
             }
         }
@@ -699,6 +867,7 @@ window.nsFreeDesign = (() => {
         }
         function render() {
             fit();cleanImageCache();
+            updateToolOptions();
             undoButton.disabled=!undo.length;redoButton.disabled=!redo.length;
             empty.hidden=layers().length>0;
             count.textContent=(pageIndex+1)+' / '+project.pages.length;
@@ -778,21 +947,19 @@ window.nsFreeDesign = (() => {
             }
             if(shapeLayer(current)) {
                 const appearance=make('div');
-                field(appearance,'Fill',select([['solid','Solid'],['gradient','Gradient']],current.gradient?'gradient':'solid'),
-                    fill=>edit({gradient:fill==='gradient'}));
-                field(appearance,current.gradient?'Start color':'Fill color',input('color',current.color),color=>edit({color}));
-                if(current.gradient) {
-                    field(appearance,'End color',input('color',current.gradientColor||'#8b7be8'),gradientColor=>edit({gradientColor}));
-                    field(appearance,'Gradient angle (°)',input('number',current.gradientAngle||0,0,360),
-                        angle=>edit({gradientAngle:value(angle,0,360)}));
+                if(current.type!=='path'||current.closed) {
+                    field(appearance,'Fill',select([['solid','Solid'],['gradient','Gradient']],current.gradient?'gradient':'solid'),
+                        fill=>edit({gradient:fill==='gradient'}));
+                    field(appearance,current.gradient?'Start color':'Fill color',input('color',current.color),color=>edit({color}));
+                    if(current.gradient) {
+                        field(appearance,'End color',input('color',current.gradientColor||'#8b7be8'),gradientColor=>edit({gradientColor}));
+                        field(appearance,'Gradient angle (°)',input('number',current.gradientAngle||0,0,360),
+                            angle=>edit({gradientAngle:value(angle,0,360)}));
+                    }
                 }
-                field(appearance,'Outline width (px)',input('number',current.strokeWidth||0,0,1000),
-                    width=>edit({strokeWidth:value(width,0,1000)}));
-                if(current.strokeWidth) field(appearance,'Outline color',input('color',current.strokeColor||'#192744'),
-                    strokeColor=>edit({strokeColor}));
                 if(current.type==='rectangle') field(appearance,'Corner radius (px)',input('number',current.cornerRadius||0,0,12000),
                     radius=>edit({cornerRadius:value(radius,0,12000)}));
-                inspector.append(disclosure('Appearance',appearance));
+                if(appearance.childElementCount)inspector.append(disclosure('Appearance',appearance));
             } else if(current.type==='image') {
                 field(inspector,'Image fit',select(imageFits,current.imageFit||'stretch'),imageFit=>edit({imageFit}));
             } else field(inspector,'Color',input('color',current.color),color=>edit({color}));
@@ -802,7 +969,27 @@ window.nsFreeDesign = (() => {
                 const unit=key==='opacity'?100:1;
                 field(grid,label,input('number',Math.round(current[key]*unit),min,max),next=>edit({[key]:value(next,min,max,current[key]*unit)/unit}));
             }
-            inspector.append(grid);
+            const transform=disclosure('Transform',grid);
+            transform.open=!easyMode||transformExpanded;
+            transform.ontoggle=()=>{if(easyMode&&transform.isConnected)transformExpanded=transform.open;};
+            inspector.append(transform);
+            const effects=make('div');
+            if(current.type!=='line') {
+                field(effects,'Stroke width (px)',input('number',current.strokeWidth||0,0,1000),
+                    width=>edit({strokeWidth:value(width,0,1000)}));
+                if(current.strokeWidth) field(effects,'Stroke color',input('color',current.strokeColor||'#192744'),
+                    strokeColor=>edit({strokeColor}));
+            }
+            field(effects,'Drop shadow',input('checkbox',current.shadow),shadow=>edit({shadow}));
+            if(current.shadow) {
+                field(effects,'Shadow color',input('color',current.shadowColor||'#000000'),shadowColor=>edit({shadowColor}));
+                for(const [label,key,defaultValue,min,max,unit] of [
+                    ['Shadow opacity (%)','shadowOpacity',.35,0,100,100],['Shadow blur (px)','shadowBlur',14,0,200,1],
+                    ['Shadow X (px)','shadowX',8,-200,200,1],['Shadow Y (px)','shadowY',12,-200,200,1]
+                ]) field(effects,label,input('number',Math.round((current[key]??defaultValue)*unit),min,max),
+                    next=>edit({[key]:value(next,min,max,defaultValue*unit)/unit}));
+            }
+            inspector.append(disclosure('Stroke and Shadow',effects));
             const controls=make('div','','fd-buttons');
             controls.append(button('Move up',()=>layerOrder(current.id,1),'up'),button('Move down',()=>layerOrder(current.id,-1),'down'),
                 button('Duplicate',duplicateSelection,'duplicate'),button('Delete',removeSelection,'clear'));
@@ -838,11 +1025,33 @@ window.nsFreeDesign = (() => {
         sheet.onpointerdown=event=>{
             if(event.button!==0||tool==='hand'||space)return;
             const [x,y]=point(event);
+            if(tool==='lasso'||tool==='pen') {
+                sheet.focus({preventScroll:true});
+                const scale=project.width/sheet.getBoundingClientRect().width;
+                if(tool==='lasso') {
+                    lasso={id:event.pointerId,points:[[x,y]],step:2*scale,
+                        additive:event.shiftKey||event.ctrlKey||event.metaKey};
+                } else {
+                    const first=penNodes[0];
+                    if(penNodes.length>=3&&Math.hypot(x-first.x,y-first.y)<=12*scale) {
+                        completePath(true);return;
+                    }
+                    if(penNodes.length>=maxPathNodes) {report('Finish this path before adding more points.');return;}
+                    penNodes.push({x,y,dx:0,dy:0});penPointer=event.pointerId;penHover=null;
+                    updateToolOptions();
+                }
+                sheet.setPointerCapture(event.pointerId);
+                drawPreview();
+                return;
+            }
             const layer=activeLayer();
             const [hx,hy]=layer?selectedCorner(layer):[-10000,-10000];
             const radius=16*project.width/sheet.getBoundingClientRect().width;
             const additive=event.shiftKey||event.ctrlKey||event.metaKey;
-            const resize=!additive&&selection.length===1&&layer&&!layer.hidden&&!layer.locked&&Math.hypot(x-hx,y-hy)<=radius;
+            const transformable=!additive&&selection.length===1&&layer&&!layer.hidden&&!layer.locked;
+            const corner=transformable?rotate(0,-layer.h/2-radius*22/16,radians(layer.angle)):[Infinity,Infinity];
+            const turning=transformable&&Math.hypot(x-layer.x-layer.w/2-corner[0],y-layer.y-layer.h/2-corner[1])<=radius*.65;
+            const resize=transformable&&!turning&&Math.hypot(x-hx,y-hy)<=radius;
             const contains=item=>{
                 if(!item||item.hidden)return false;
                 const [dx,dy]=rotate(x-item.x-item.w/2,y-item.y-item.h/2,-radians(item.angle));
@@ -850,7 +1059,7 @@ window.nsFreeDesign = (() => {
                 return Math.abs(dx)<=item.w/2&&Math.abs(dy)<=item.h/2;
             };
             const candidates=autoSelect||additive?layers().slice():selectedLayers();
-            const hit=resize?layer:candidates.reverse().find(contains);
+            const hit=resize||turning?layer:candidates.reverse().find(contains);
             if(additive) {
                 if(hit)toggleLayer(hit.id);
                 render();sheet.focus({preventScroll:true});
@@ -860,10 +1069,26 @@ window.nsFreeDesign = (() => {
             else if(!hit&&autoSelect) selection=[];
             render();sheet.focus({preventScroll:true});
             if(!hit||hit.locked)return;
-            gesture={pointer:event.pointerId,project,layer:hit,items:movableLayers(),x,y,resize};
+            gesture={pointer:event.pointerId,project,layer:hit,items:movableLayers(),x,y,resize,turning};
             sheet.setPointerCapture(event.pointerId);
         };
         sheet.onpointermove=event=>{
+            if(lasso?.id===event.pointerId) {
+                const [x,y]=point(event),[lastX,lastY]=lasso.points.at(-1);
+                if(Math.hypot(x-lastX,y-lastY)>=lasso.step) {
+                    lasso.points.push([x,y]);drawPreview();
+                }
+                return;
+            }
+            if(tool==='pen') {
+                const [x,y]=point(event);
+                if(penPointer===event.pointerId) {
+                    const node=penNodes.at(-1);
+                    node.dx=value(x,0,project.width)-node.x;node.dy=value(y,0,project.height)-node.y;
+                } else if(penNodes.length) penHover={x,y,dx:0,dy:0};
+                if(penNodes.length)drawPreview();
+                return;
+            }
             if(gesture?.pointer!==event.pointerId)return;
             const [x,y]=point(event), g=gesture,l=g.layer;
             let dx=x-g.x,dy=y-g.y;
@@ -871,7 +1096,11 @@ window.nsFreeDesign = (() => {
             g.changed=true;
             const snapValue=n=>snap&&!event.altKey?Math.round(n/gridStep)*gridStep:n;
             let changes;
-            if(g.resize) {
+            if(g.turning) {
+                const cx=l.x+l.w/2,cy=l.y+l.h/2;
+                const angle=l.angle+(Math.atan2(y-cy,x-cx)-Math.atan2(g.y-cy,g.x-cx))*180/Math.PI;
+                changes=new Map([[l.id,{angle:((event.shiftKey?Math.round(angle/15)*15:angle)%360+360)%360}]]);
+            } else if(g.resize) {
                 const angle=radians(l.angle);
                 [dx,dy]=rotate(dx,dy,-angle);
                 let w=value(l.w+dx,12,24000),h=value(l.h+dy,12,24000);
@@ -886,6 +1115,21 @@ window.nsFreeDesign = (() => {
             drawPreview();
         };
         function endGesture(event, cancelled) {
+            if(lasso?.id===event.pointerId) {
+                const {points,additive}=lasso;lasso=null;
+                if(!cancelled&&points.length>=3) {
+                    const inside=layers().filter(layer=>!layer.hidden&&insideLasso(layer.x+layer.w/2,layer.y+layer.h/2,points));
+                    selection=[...new Set([...(additive?selection:[]),...inside.map(layer=>layer.id)])];
+                }
+                render();
+                return;
+            }
+            if(penPointer===event.pointerId) {
+                penPointer=null;
+                if(cancelled)penNodes.pop();
+                updateToolOptions();drawPreview();
+                return;
+            }
             if(gesture?.pointer!==event.pointerId)return;
             const previous=gesture;gesture=null;
             if(cancelled) {project=previous.project;render();}
@@ -918,7 +1162,14 @@ window.nsFreeDesign = (() => {
             const k=event.key.toLowerCase();
             if((event.ctrlKey||event.metaKey)&&['z','y'].includes(k)) {
                 event.preventDefault();
-                if(k==='y'||event.shiftKey)step(redo,undo);else step(undo,redo);
+                if(k==='z'&&!event.shiftKey&&tool==='pen'&&penNodes.length&&!penPointer) {
+                    penNodes.pop();updateToolOptions();drawPreview();
+                } else if(k==='y'||event.shiftKey)step(redo,undo);else step(undo,redo);
+            } else if(k==='escape'&&(penNodes.length||lasso)) {
+                event.preventDefault();clearDrawing();
+            } else if(k==='enter'&&event.target===sheet&&tool==='pen') {
+                event.preventDefault();
+                try {completePath(event.shiftKey);} catch(error) {report(error.message);}
             } else if(k==='delete'&&selection.length) {
                 event.preventDefault();removeSelection();
             } else if(!event.altKey&&!event.ctrlKey&&!event.metaKey) {
@@ -927,7 +1178,7 @@ window.nsFreeDesign = (() => {
                     event.preventDefault();
                     const [dx,dy]=directions[k],step=event.shiftKey?10:1;
                     editLayers(moveLayers(movableLayers(),dx*step,dy*step));
-                } else if(k==='v'||k==='h')useTool(k==='v'?'select':'hand');
+                } else if(['v','h','l','p'].includes(k))useTool({v:'select',h:'hand',l:'lasso',p:'pen'}[k]);
                 else if(k===' '&&event.target===sheet){event.preventDefault();space=true;useTool(tool);}
             }
         });
@@ -980,6 +1231,7 @@ window.nsFreeDesign = (() => {
             }
             download(makePdf(output,design.mmWidth,design.mmHeight),name+'.pdf');
         }
+        useTool('select');
         render();
         const restore=draft(key).then(saved=>{if(saved&&epoch===0&&!undo.length) {project=normalize(saved);render();}})
             .catch(()=>report('Automatic recovery is unavailable. Use Save project to keep your work.'));
