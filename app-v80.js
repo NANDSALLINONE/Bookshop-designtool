@@ -230,6 +230,15 @@ function schoolLabelSettings() {
 function currentStickerLineNames() {
     return schoolLabelSettings()?.labels || stickerLineNames[mode];
 }
+function schoolFieldStyle(rowStyle, key, part) {
+    const group = key === 'n' ? 'name' : 'other';
+    return {
+        ...(rowStyle?.[group] || formatState[group]),
+        ...(part === 'caption' ? {bold:true} : {}),
+        ...defaults.rows.schoolFieldStyles?.[key]?.[part],
+        ...rowStyle?.schoolFieldStyles?.[key]?.[part]
+    };
+}
 function renderRows() {
     const schoolLabel = schoolLabelSettings();
     if ($('sticker-format-settings')) {
@@ -290,6 +299,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     }
     lines.forEach((x, i) => {
         const d = document.createElement('div');
+        const label = schoolLabel?.labels[stickerLineKeys.indexOf(x?.key)];
         d.className = 'ln';
         if (x?.key) d.dataset.textLayer = x.key;
         const offset = x?.arrangeOffset ?? layout.lineOffsets?.[x?.key];
@@ -300,28 +310,42 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         const isName = typeof x==='object' ? x.group==='name' : i===0;
         d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), !!schoolLabel);
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
-        applyFormat(d, isName ? 'name' : 'other', style);
+        if (!label) applyFormat(d, isName ? 'name' : 'other', style);
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
         if (schoolLabel) {
-            const label = schoolLabel.labels[stickerLineKeys.indexOf(x.key)];
             const value = document.createElement('span');
             value.className = 'school-sticker-value';
             value.textContent = x.text;
             d.style.textAlign = 'left';
             d.style.whiteSpace = 'pre-wrap';
             d.style.lineHeight = '1.25';
-            d.dataset.fitSize = d.style.fontSize;
             if (label) {
                 const caption = document.createElement('strong');
                 caption.lang = schoolLabel.language;
                 caption.textContent = label;
                 const separator = document.createElement('span');
                 separator.textContent = schoolLabel.separator;
+                const captionStyle = schoolFieldStyle(style, x.key, 'caption');
+                const valueStyle = schoolFieldStyle(style, x.key, 'value');
+                const groupSize = parseFloat(d.style.fontSize);
+                const captionSize = captionStyle.size || groupSize;
+                const valueSize = valueStyle.size || groupSize;
+                const rowSize = Math.max(captionSize,valueSize);
+                d.style.fontSize = rowSize + 'pt';
+                for (const [node,format,size] of [
+                    [caption,captionStyle,captionSize], [separator,captionStyle,captionSize], [value,valueStyle,valueSize]
+                ]) {
+                    paintTextFormat(node,format);
+                    node.style.textAlign = 'left';
+                    node.style.fontSize = size / rowSize + 'em';
+                    if (format.font) node.style.fontFamily = fontStack(format.font,true);
+                }
                 d.replaceChildren(caption, separator, value);
             } else {
                 d.classList.add('school-sticker-extra');
                 d.replaceChildren(value);
             }
+            d.dataset.fitSize = d.style.fontSize;
         }
         t.appendChild(d);
     });
@@ -1351,7 +1375,8 @@ function designPdf(id) {
 
 // V2 formatting and productivity controls
 const formatState = {name:{bold:true,italic:false,underline:false,color:'#000000',align:''},other:{bold:false,italic:false,underline:false,color:'#000000',align:''},shape:{bold:false,italic:false,underline:false,color:'#000000',align:'center'}};
-function applyFormat(el,key){const f=arguments[2]?.[key] || formatState[key]; Object.assign(el.style,{fontWeight:f.bold?'700':'400',fontStyle:f.italic?'italic':'normal',textDecoration:f.underline?'underline':'none',color:f.color}); if(f.align)el.style.textAlign=f.align;el.style.textShadow=nsShadow(f);el._nsFx=f;}
+function paintTextFormat(el,f){Object.assign(el.style,{fontWeight:f.bold?'700':'400',fontStyle:f.italic?'italic':'normal',textDecoration:f.underline?'underline':'none',color:f.color}); if(f.align)el.style.textAlign=f.align;el.style.textShadow=nsShadow(f);el._nsFx=f;}
+function applyFormat(el,key,style){paintTextFormat(el,style?.[key] || formatState[key]);}
 function refreshFormatting(key){if(key==='shape'){if($('spages').children.length)genShapes();}else{if($('pages').children.length)gen(); if($('dprev').children.length)prevD();}}
 Object.entries(formatState).forEach(([key,f])=>{const bar=$('fmt-'+key).querySelector('.fmtbar'); for(const [prop,label] of [['bold','B'],['italic','I'],['underline','U']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.title=prop;b.setAttribute('aria-label',prop);b.setAttribute('aria-pressed',f[prop]);if(prop==='bold')b.style.fontWeight='bold';if(prop==='italic')b.style.fontStyle='italic';if(prop==='underline')b.style.textDecoration='underline';b.onclick=()=>{changeFormat(key,prop,b.getAttribute('aria-pressed')!=='true');};bar.append(b);} const c=document.createElement('input');c.type='color';c.value=f.color;c.title='Text colour';c.setAttribute('aria-label','Text colour');c.onchange=()=>{changeFormat(key,'color',c.value);};bar.append(c);const a=document.createElement('select');a.setAttribute('aria-label','Text alignment');for(const [v,t] of [['','Default'],['left','Left'],['center','Center'],['right','Right']])a.add(new Option(t,v));a.value=f.align;a.onchange=()=>{changeFormat(key,'align',a.value);};bar.append(a);});
 function duplicateLast(kind){const a=kind==='rows'?rows:shapeRows;if(!a.length)return; a.push(JSON.parse(JSON.stringify(a[a.length-1])));kind==='rows'?renderRows():renderShapes();toast('Row duplicated');}
@@ -1399,6 +1424,55 @@ function paintLineFontControls() {
             .map(([name,text]) => new Option(text,name)));
         control.value = value;
     }
+    paintSchoolFieldControls();
+}
+function paintSchoolFieldControls() {
+    const panel = $('school-field-formatting');
+    if (!panel) return;
+    const settings = schoolLabelSettings();
+    panel.parentElement.hidden = !settings;
+    if (!settings) return;
+    const field = $('school-format-field');
+    const part = $('school-format-part').value;
+    const key = field.value || stickerLineKeys[0];
+    field.replaceChildren(...stickerLineKeys.map((id,index) => new Option(settings.labels[index],id)));
+    field.value = key;
+    const rowStyle = scope.rows === 'selected' ? selected.rows?.style : null;
+    const style = schoolFieldStyle(rowStyle,key,part);
+    const font = $('school-format-font');
+    font.replaceChildren(...lineFontChoices(style.font,'Use inherited font')
+        .map(([value,label]) => new Option(label,value)));
+    font.value = style.font || '';
+    $('school-format-size').value = style.size ?? '';
+    $('school-format-color').value = style.color;
+    panel.querySelectorAll('[data-school-style]').forEach(button => {
+        button.setAttribute('aria-pressed',Boolean(style[button.dataset.schoolStyle]));
+    });
+}
+function changeSchoolFieldStyle(prop, value) {
+    const key = $('school-format-field').value;
+    const part = $('school-format-part').value;
+    const row = scope.rows === 'selected' ? selected.rows : null;
+    const owner = row ? (row.style ??= {}) : defaults.rows;
+    if (prop === 'size' && value !== '' && (!Number.isFinite(+value) || +value < .5 || +value > 200)) {
+        paintSchoolFieldControls();
+        return;
+    }
+    const field = (owner.schoolFieldStyles ??= {})[key] ??= {};
+    if (prop === 'reset') delete field[part];
+    else if (value === '') {
+        if (field[part]) delete field[part][prop];
+    } else (field[part] ??= {})[prop] = prop === 'size' ? Number(value) : value;
+    if (!row) {
+        for (const entry of rows) {
+            const override = entry.style?.schoolFieldStyles?.[key];
+            if (prop === 'reset' && override) delete override[part];
+            else if (override?.[part]) delete override[part][prop];
+        }
+    }
+    paintSchoolFieldControls();
+    if ($('pages').children.length) gen();
+    window.dispatchEvent(new Event('ns-edit-completed'));
 }
 function updateStickerLineFont(key, value) {
     const row = scope.rows === 'selected' ? selected.rows : null;

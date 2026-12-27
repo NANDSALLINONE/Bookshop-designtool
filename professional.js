@@ -177,32 +177,68 @@
         if (kind === 'rows') {
             const format = element('div', 'property-fields');
             format.id = 'sticker-format-settings';
-            function addSelect(host, id, title, options) {
+            function addSelect(host, id, title, options, onChange) {
                 const label = element('label', '', title);
                 const select = element('select');
                 select.id = id;
                 select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
-                select.onchange = () => {
-                    renderRows();
-                    if ($('pages').children.length) gen();
-                };
+                select.onchange = onChange;
                 label.append(select);
                 host.append(label);
             }
+            function refreshStickerFormat() {
+                renderRows();
+                if ($('pages').children.length) gen();
+            }
             addSelect(format, 'sticker-format', 'Sticker format', [
                 ['standard', 'Standard text'], ['school', 'School label (aligned fields)']
-            ]);
+            ], refreshStickerFormat);
             const options = element('div', 'property-fields');
             options.id = 'sticker-label-options';
             options.hidden = true;
             addSelect(options, 'sticker-label-language', 'Field label language', [
                 ['en', 'English'], ['si', 'සිංහල'], ['ta', 'தமிழ்']
-            ]);
+            ], refreshStickerFormat);
             addSelect(options, 'sticker-label-separator', 'Field separator', [
                 [':', 'Colon (:)'], ['-', 'Dash (-)']
-            ]);
+            ], refreshStickerFormat);
+            options.append(button('Format school fields', () => show('Typography', true)));
             format.append(options);
             panes.Content.prepend(format);
+            const [schoolPanel, schoolFields] = details('School field formatting', 'school-field-formatting');
+            schoolPanel.open = true;
+            schoolPanel.hidden = true;
+            addSelect(schoolFields, 'school-format-field', 'Field', [], paintSchoolFieldControls);
+            addSelect(schoolFields, 'school-format-part', 'Format', [
+                ['value', 'Entered text'], ['caption', 'Printed field label']
+            ], paintSchoolFieldControls);
+            addSelect(schoolFields, 'school-format-font', 'Font', [],
+                event => changeSchoolFieldStyle('font',event.target.value));
+            const size = element('input');
+            size.id = 'school-format-size';
+            size.type = 'number';
+            size.min = '.5';
+            size.max = '200';
+            size.step = 'any';
+            size.placeholder = 'Inherited';
+            size.onchange = () => changeSchoolFieldStyle('size',size.value);
+            const sizeLabel = element('label', '', 'Size (pt)');
+            sizeLabel.append(size);
+            schoolFields.append(sizeLabel);
+            const toggles = element('div', 'fmtbar');
+            for (const [prop,caption] of [['bold','Bold'],['italic','Italic'],['underline','Underline']]) {
+                const toggle = button(caption, () => changeSchoolFieldStyle(prop,toggle.getAttribute('aria-pressed') !== 'true'));
+                toggle.dataset.schoolStyle = prop;
+                toggles.append(toggle);
+            }
+            const color = element('input');
+            color.id = 'school-format-color';
+            color.type = 'color';
+            color.onchange = () => changeSchoolFieldStyle('color',color.value);
+            const colorLabel = element('label', '', 'Text colour');
+            colorLabel.append(color);
+            schoolFields.append(toggles,colorLabel,button('Reset field formatting', () => changeSchoolFieldStyle('reset')));
+            panes.Typography.prepend(schoolPanel);
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);
             const [templates, templateFields] = details('Apply templates to all rows');
@@ -375,6 +411,7 @@
         // Initialize independent drafts the first time each product is opened.
         rows = [{n:'',c:'',s:'',sc:'',q:1,d:-1}];
         delete defaults.rows.lineFonts;
+        delete defaults.rows.schoolFieldStyles;
         switchMode(product);
         if (saved) restore('rows',saved.data,saved.preview,saved.row);
         else if (initialStickerControls) {
