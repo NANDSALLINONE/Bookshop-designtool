@@ -233,8 +233,9 @@ window.nsPosTools = (() => {
                     element('p','Supplier: '+receipt.supplier_name),
                     element('p','Date: '+new Date(receipt.received_at).toLocaleString()),
                     element('p','Supplier reference: '+(receipt.supplier_reference||'—')),
-                    table(['Product','Received quantity','Unit cost'],receipt.lines.map(l=>[
-                        l.name,l.qty,l.cost==null?'—':Number(l.cost).toFixed(2)
+                    table(['Product','Received quantity','Unit cost','Selling price at receipt'],receipt.lines.map(l=>[
+                        l.name,l.qty,l.cost==null?'—':Number(l.cost).toFixed(2),
+                        l.sale_price==null?'—':Number(l.sale_price).toFixed(2)
                     ])),element('p','Known-cost total: '+currency+' '+total.toFixed(2)));
                 printDocument('Goods Received Note GRN-'+receipt.number,content);
             }
@@ -242,9 +243,10 @@ window.nsPosTools = (() => {
                 if(existing && !errorIf(await sb.rpc('pos_grn_editable',{p_id:existing.id}))) {
                     throw Error('This GRN is locked because related stock has moved or the original stock posting could not be confirmed.');
                 }
-                const recordedItems=new Set(existing?.lines.map(line=>String(line.item))||[]);
+                const recordedLines=new Map((existing?.lines||[]).map(line=>[String(line.item),line]));
+                const productsById=new Map(tracked.map(item=>[String(item.id),item]));
                 const options=suppliers.filter(supplier=>supplier.active||supplier.id===existing?.supplier);
-                const products=tracked.filter(item=>item.active||recordedItems.has(String(item.id)));
+                const products=tracked.filter(item=>item.active||recordedLines.has(String(item.id)));
                 if(!options.length||!products.length) throw Error('Receiving requires an active supplier and an active tracked product.');
                 const supplier=select([['Choose a supplier',''],...options.map(s=>[s.name,s.id])]);
                 supplier.required=true;
@@ -278,6 +280,10 @@ window.nsPosTools = (() => {
                     item.required=true;
                     const qty=element('input');qty.type='number';qty.required=true;qty.min='.001';qty.step='.001';qty.max='100000';qty.value='1';
                     const cost=element('input');cost.type='number';cost.min='0';cost.step='.01';cost.max='9999999';
+                    item.onchange=()=>{
+                        const recorded=recordedLines.get(item.value);
+                        cost.value=(recorded?recorded.cost:productsById.get(item.value)?.unit_cost)??'';
+                    };
                     if(existingLine) {
                         item.value=existingLine.item;
                         qty.value=existingLine.qty;
@@ -292,8 +298,39 @@ window.nsPosTools = (() => {
                 content.append(field('Supplier',supplier),field('Supplier invoice / delivery reference',reference),
                     lines,action('Add product line',addLine),
                     element('small',existing?'Saving adjusts stock by the quantity change. Related stock must still be untouched.':
-                        'Posting increases stock for every line. Receipt costs are recorded on the GRN.'));
+                        'The saved product cost fills in when you select a product. Edit it here to record the supplier’s actual cost on this GRN.'));
                 if(existing) existing.lines.forEach(addLine); else addLine();document.body.append(dialog);dialog.showModal();
+            }
+            function changeSellingPrice(receipt) {
+                const matching=receipt.lines.map(line=>tracked.find(item=>String(item.id)===String(line.item))).filter(Boolean);
+                if(!matching.length) throw Error('No tracked products from this GRN are available.');
+                const product=select(matching.map(item=>[item.name,String(item.id)]));
+                const price=element('input');
+                price.type='number';price.required=true;price.min='0';price.max='9999999';price.step='.01';
+                const historyPrice=element('p');
+                const lookup=()=>matching.find(item=>String(item.id)===product.value);
+                function fillPrice() {
+                    const item=lookup();
+                    price.value=item.price;
+                    const saved=receipt.lines.find(line=>String(line.item)===product.value)?.sale_price;
+                    historyPrice.textContent=saved==null?'Selling price at receipt was not recorded.':
+                        'Selling price at receipt: '+currency+' '+Number(saved).toFixed(2);
+                }
+                product.onchange=fillPrice;
+                fillPrice();
+                const {dialog,content,submit}=formDialog('Change selling price · GRN-'+receipt.number,async()=>{
+                    const item=lookup();
+                    errorIf(await sb.rpc('pos_change_grn_selling_price',{
+                        p_grn:receipt.id,p_item:item.id,p_price:price.valueAsNumber,p_expected_price:item.price
+                    }));
+                    nsNotify('Selling price updated for future sales.');
+                    try {await reload();}
+                    catch {nsNotify('Price saved. Refresh inventory to see the new price.');}
+                });
+                submit.textContent='Save selling price';
+                content.append(field('Product from this GRN',product),historyPrice,field('New selling price ('+currency+')',price),
+                    element('p','This updates the product price for future sales across all stock of this product. The original GRN keeps its recorded prices.'));
+                document.body.append(dialog);dialog.showModal();
             }
             receiving.replaceChildren(
                 action('Add supplier',()=>supplierDialog(null)),
@@ -307,9 +344,10 @@ window.nsPosTools = (() => {
                     const records=errorIf(await sb.from('pos_grns').select('id,number,supplier,supplier_name,supplier_reference,received_at,lines,request_payload')
                         .order('received_at',{ascending:false}).order('id',{ascending:false}).limit(200));
                     history.replaceChildren(element('h3','Recent Goods Received Notes'),
-                        table(['Number','Supplier','Reference','Received','',''],records.map(r=>[
+                        table(['Number','Supplier','Reference','Received','','',''],records.map(r=>[
                             'GRN-'+r.number,r.supplier_name,r.supplier_reference,new Date(r.received_at).toLocaleString(),
-                            action('Print GRN',()=>receiptPrint(r)),action('Edit GRN',()=>createReceipt(r))
+                            action('Print GRN',()=>receiptPrint(r)),action('Edit GRN',()=>createReceipt(r)),
+                            action('Change selling price',()=>changeSellingPrice(r))
                         ])));
                 })
             );
