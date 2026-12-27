@@ -15,7 +15,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         return Number(rowEditor.dataset.row);
     }
     function layerEntries(row) {
-        return stickerLineKeys.map((key, index) => [key, currentStickerLineNames()[index]])
+        const names = currentStickerLineNames(row);
+        return stickerLineKeys.map((key, index) => [key, names[index]])
             .concat((row.extra || []).map((_, index) => ['extra:' + index, 'Extra line ' + (index + 1)]));
     }
     let activeLayer = 'n';

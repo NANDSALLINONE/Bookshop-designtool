@@ -150,14 +150,14 @@
         }
         entry.querySelector('h3').remove();
         const changeFonts = button('Change fonts', () => show('Typography', true));
-        function editPrintedLabelFont(key) {
+        function editPrintedLabelFont(key = 'all') {
             if (!schoolLabelSettings()) return;
             $('school-format-part').value = 'caption';
-            if (key) $('school-format-field').value = key;
+            $('school-format-field').value = key;
             $('school-field-formatting').parentElement.open = true;
             paintSchoolFieldControls();
             show('Typography');
-            $(key ? 'school-format-font' : 'school-format-field').focus();
+            $('school-format-font').focus();
         }
         panes.Content.append(changeFonts, entry);
         const fontHelp = element('small', '', 'For Sinhala Unicode, use Noto Sans Sinhala. For legacy text, select the font used to type it.');
@@ -205,12 +205,10 @@
             const options = element('div', 'property-fields');
             options.id = 'sticker-label-options';
             options.hidden = true;
-            addSelect(options, 'sticker-label-language', 'Field label language', [
-                ['en', 'English'], ['si', 'සිංහල'], ['ta', 'தமிழ்']
-            ], refreshStickerFormat);
-            addSelect(options, 'sticker-label-separator', 'Field separator', [
-                [':', 'Colon (:)'], ['-', 'Dash (-)']
-            ], refreshStickerFormat);
+            addSelect(options, 'sticker-label-language', 'Default label language',
+                schoolLabelLanguageOptions, refreshStickerFormat);
+            addSelect(options, 'sticker-label-separator', 'Default separator',
+                schoolLabelSeparatorOptions, refreshStickerFormat);
             options.append(button('Edit printed label fonts', () => editPrintedLabelFont()));
             format.append(options);
             panes.Content.prepend(format);
@@ -246,7 +244,10 @@
             color.onchange = () => changeSchoolFieldStyle('color',color.value);
             const colorLabel = element('label', '', 'Text colour');
             colorLabel.append(color);
-            schoolFields.append(toggles,colorLabel,button('Reset field formatting', () => changeSchoolFieldStyle('reset')));
+            const fieldDetails = element('div', 'property-fields');
+            fieldDetails.id = 'school-format-details';
+            fieldDetails.append(toggles,colorLabel,button('Reset field formatting', () => changeSchoolFieldStyle('reset')));
+            schoolFields.append(fieldDetails);
             panes.Typography.prepend(schoolPanel);
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);

@@ -21,6 +21,8 @@ const schoolLabelLanguages = {
     si: ['නම', 'ශ්‍රේණිය', 'විෂය', 'පාසල'],
     ta: ['பெயர்', 'வகுப்பு', 'பாடம்', 'பாடசாலை']
 };
+const schoolLabelLanguageOptions = [['en','English'], ['si','සිංහල'], ['ta','தமிழ்']];
+const schoolLabelSeparatorOptions = [[':','Colon (:)'], ['-','Dash (-)']];
 const schoolLabelDefaults = {
     'sticker-format': 'standard',
     'sticker-label-language': 'en',
@@ -220,15 +222,45 @@ function stickerLineFont(row, key) {
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
         typography('rows',group,row.style?.[group]);
 }
-function schoolLabelSettings() {
+function schoolLabelSettings(row) {
     if (mode !== 'name_sticker' || $('sticker-format')?.value !== 'school') return null;
-    const selectedLanguage = $('sticker-label-language').value;
+    const selectedLanguage = row?.schoolLabel?.language || $('sticker-label-language').value;
     const language = Object.hasOwn(schoolLabelLanguages, selectedLanguage) ? selectedLanguage : 'en';
-    const separator = $('sticker-label-separator').value === '-' ? '-' : ':';
+    const separator = (row?.schoolLabel?.separator || $('sticker-label-separator').value) === '-' ? '-' : ':';
     return {language, labels:schoolLabelLanguages[language], separator};
 }
-function currentStickerLineNames() {
-    return schoolLabelSettings()?.labels || stickerLineNames[mode];
+function currentStickerLineNames(row) {
+    return schoolLabelSettings(row)?.labels || stickerLineNames[mode];
+}
+function schoolLabelRowControls(row) {
+    const controls = document.createElement('div');
+    controls.className = 'property-fields';
+    for (const [key, title, options] of [
+        ['language','Label language for this row',schoolLabelLanguageOptions],
+        ['separator','Separator for this row',schoolLabelSeparatorOptions]
+    ]) {
+        const label = document.createElement('label');
+        const select = document.createElement('select');
+        select.id = 'school-row-' + key;
+        label.textContent = title;
+        select.replaceChildren(new Option('Use sheet default',''),
+            ...options.map(([value,text]) => new Option(text,value)));
+        select.value = row.schoolLabel?.[key] || '';
+        select.onchange = () => {
+            if (select.value) (row.schoolLabel ??= {})[key] = select.value;
+            else if (row.schoolLabel) {
+                delete row.schoolLabel[key];
+                if (!Object.keys(row.schoolLabel).length) delete row.schoolLabel;
+            }
+            renderRows();
+            $(select.id)?.focus({preventScroll:true});
+            if ($('pages').children.length) gen();
+            window.dispatchEvent(new Event('ns-edit-completed'));
+        };
+        label.append(select);
+        controls.append(label);
+    }
+    return controls;
 }
 function schoolFieldStyle(rowStyle, key, part) {
     const group = key === 'n' ? 'name' : 'other';
@@ -391,7 +423,6 @@ function fit(root) {
 }
 function buildSheet(box, o) {
     o = o || {};
-    const schoolLabel = o.sample ? null : schoolLabelSettings();
     const [pw, ph] = o.paper || paperSize('paper', 'ori');
     const m = +$('mg').value, g = +$('gp').value, fp = o.fp ?? $('fp').checked;
     const w = fp ? pw - 2 * m : +$('sw').value, h = fp ? ph - 2 * m : +$('sh').value;
@@ -408,6 +439,7 @@ function buildSheet(box, o) {
     }
     else
         rows.forEach((r,row) => {
+            const schoolLabel = schoolLabelSettings(r);
             const L = stickerLineKeys.map(key => ({
                 text: r[key], key,
                 group: key === 'n' ? 'name' : 'other',
@@ -419,12 +451,12 @@ function buildSheet(box, o) {
             }))).filter(line => String(line.text ?? '').trim());
             if (L.length || designs.some(d => d.id===r.d && (d.config?.original || (mode==='cover' && d.product==='cover'))))
                 for (let i = 0; i < (r.q || 1); i++)
-                    items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row });
+                    items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row, schoolLabel });
         });
     const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
     box.innerHTML = '';
     let pg;
-    items.forEach(({ L, d, style, row }, i) => {
+    items.forEach(({ L, d, style, row, schoolLabel }, i) => {
         if (i % per === 0) {
             pg = document.createElement('div');
             pg.className = 'page';
@@ -1420,7 +1452,7 @@ function paintLineFontControls() {
         const control = root.querySelector(`[data-line-font="${key}"]`);
         const value = (rowScope ? selected.rows.style?.lineFonts?.[key] : defaults.rows.lineFonts?.[key]) || '';
         const label = control.previousElementSibling;
-        label.textContent = currentStickerLineNames()[index] + ' font';
+        label.textContent = currentStickerLineNames(rowScope || null)[index] + ' font';
         control.replaceChildren(...lineFontChoices(value, rowScope ? 'Use all-rows setting' : 'Use group font')
             .map(([name,text]) => new Option(text,name)));
         control.value = value;
@@ -1430,21 +1462,36 @@ function paintLineFontControls() {
 function paintSchoolFieldControls() {
     const panel = $('school-field-formatting');
     if (!panel) return;
-    const settings = schoolLabelSettings();
+    const row = scope.rows === 'selected' ? selected.rows : null;
+    const settings = schoolLabelSettings(row);
     panel.parentElement.hidden = !settings;
     if (!settings) return;
     const field = $('school-format-field');
-    const part = $('school-format-part').value;
+    const part = $('school-format-part');
     const key = field.value || stickerLineKeys[0];
-    field.replaceChildren(...stickerLineKeys.map((id,index) => new Option(settings.labels[index],id)));
+    field.replaceChildren(...stickerLineKeys.map((id,index) => new Option(settings.labels[index],id)),
+        new Option('All left labels','all'));
     field.value = key;
-    const rowStyle = scope.rows === 'selected' ? selected.rows?.style : null;
-    const style = schoolFieldStyle(rowStyle,key,part);
+    const bulk = key === 'all';
+    if (bulk) part.value = 'caption';
+    part.parentElement.hidden = bulk;
+    $('school-format-details').hidden = bulk;
+    const styles = (bulk ? stickerLineKeys : [key]).map(id => schoolFieldStyle(row?.style,id,part.value));
+    const [style] = styles;
+    const mixedFont = styles.some(item => item.font !== style.font);
+    const mixedSize = styles.some(item => item.size !== style.size);
     const font = $('school-format-font');
-    font.replaceChildren(...lineFontChoices(style.font,'Use inherited font')
+    font.replaceChildren(...lineFontChoices(mixedFont ? '' : style.font,'Use inherited font')
         .map(([value,label]) => new Option(label,value)));
-    font.value = style.font || '';
-    $('school-format-size').value = style.size ?? '';
+    if (mixedFont) {
+        const mixed = new Option('Mixed fonts','mixed');
+        mixed.disabled = true;
+        font.prepend(mixed);
+    }
+    font.value = mixedFont ? 'mixed' : style.font || '';
+    const size = $('school-format-size');
+    size.placeholder = mixedSize ? 'Mixed sizes' : 'Inherited';
+    size.value = mixedSize ? '' : style.size ?? '';
     $('school-format-color').value = style.color;
     panel.querySelectorAll('[data-school-style]').forEach(button => {
         button.setAttribute('aria-pressed',Boolean(style[button.dataset.schoolStyle]));
@@ -1459,16 +1506,18 @@ function changeSchoolFieldStyle(prop, value) {
         paintSchoolFieldControls();
         return;
     }
-    const field = (owner.schoolFieldStyles ??= {})[key] ??= {};
-    if (prop === 'reset') delete field[part];
-    else if (value === '') {
-        if (field[part]) delete field[part][prop];
-    } else (field[part] ??= {})[prop] = prop === 'size' ? Number(value) : value;
-    if (!row) {
-        for (const entry of rows) {
-            const override = entry.style?.schoolFieldStyles?.[key];
-            if (prop === 'reset' && override) delete override[part];
-            else if (override?.[part]) delete override[part][prop];
+    for (const id of key === 'all' ? stickerLineKeys : [key]) {
+        const field = (owner.schoolFieldStyles ??= {})[id] ??= {};
+        if (prop === 'reset') delete field[part];
+        else if (value === '') {
+            if (field[part]) delete field[part][prop];
+        } else (field[part] ??= {})[prop] = prop === 'size' ? Number(value) : value;
+        if (!row) {
+            for (const entry of rows) {
+                const override = entry.style?.schoolFieldStyles?.[id];
+                if (prop === 'reset' && override) delete override[part];
+                else if (override?.[part]) delete override[part][prop];
+            }
         }
     }
     paintSchoolFieldControls();
@@ -1546,7 +1595,11 @@ for(const k of ['rows','shapeRows']){
   const nav=document.createElement('div');nav.className='row-nav';const sel=document.createElement('select');sel.setAttribute('aria-label','Select row');a.forEach((r,j)=>{const o=new Option('Row '+String(j+1).padStart(2,'0')+' - '+(r.n||r.text||'Untitled'),j);sel.add(o);});sel.value=String(i);sel.onchange=()=>choose(+sel.value);
   const prev=button('‹',()=>choose(i-1)),next=button('›',()=>choose(i+1));prev.setAttribute('aria-label','Previous row');next.setAttribute('aria-label','Next row');prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
   editor.dataset.row=String(i);
-  if(current){const tr=table.rows[i+1], labels=Array.from(table.rows[0]?.cells||[]).map(c=>c.textContent);if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);
+  const school = k === 'rows' && current && schoolLabelSettings(current);
+  if (school) editor.append(schoolLabelRowControls(current));
+  const labels = Array.from(table.rows[0]?.cells || [], cell => cell.textContent);
+  if (school) labels.splice(1,stickerLineKeys.length,...school.labels);
+  if(current){const tr=table.rows[i+1];if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);
        editor.append(label);
        if (source.dataset.shapeMeasure) {
         const caption = document.createElement('span');
