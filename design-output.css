@@ -24,8 +24,8 @@
 .ns-pdf-pages .edu-sheet [lang="ta"] {font-family:"NS Picture Tamil","Nirmala UI",sans-serif}
 @media print {.ns-bottom-controls,.ns-pdf-pages,.pos-shortcuts {display:none!important}}
 .school-sticker .school-sticker-text {
-    grid-template-columns: max-content max-content minmax(0, 1fr);
-    column-gap: .5em;
+    grid-template-columns: max-content minmax(0, var(--school-gap-before))
+        max-content minmax(0, var(--school-gap-after)) minmax(min(25%, 12mm), 1fr);
     min-width: 0;
 }
 .school-sticker .ln {
@@ -36,8 +36,14 @@
     min-width: 0;
     overflow: visible;
 }
-.school-sticker .ln strong { white-space: nowrap; }
+.school-sticker .ln strong { grid-column: 1; white-space: nowrap; }
 .school-sticker .ln strong[lang="si"] { font-family: "NS Picture Sinhala", "Nirmala UI", sans-serif; }
 .school-sticker .ln strong[lang="ta"] { font-family: "NS Picture Tamil", "Nirmala UI", sans-serif; }
-.school-sticker .school-sticker-value { overflow-wrap: anywhere; min-width: 0; }
+.school-sticker .school-sticker-separator { grid-column: 3; }
+.school-sticker .school-sticker-value {
+    grid-column: 5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
 .school-sticker .school-sticker-extra .school-sticker-value { grid-column: 1 / -1; }

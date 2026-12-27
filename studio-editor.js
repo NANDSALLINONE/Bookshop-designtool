@@ -197,8 +197,10 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         encoding.add(new Option('Legacy Sinhala', 'legacy'));
         encoding.value = initialEncoding;
         const font = element('select');
-        const value = element('input');
-        value.type = 'text';
+        const multiline = key === 'sc' && !!schoolLabelSettings(row);
+        const value = element(multiline ? 'textarea' : 'input');
+        if (multiline) value.rows = 3;
+        else value.type = 'text';
         value.value = initial;
         value.autofocus = true;
         value.spellcheck = false;
@@ -402,7 +404,10 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         });
         value.addEventListener('input', validate);
         value.addEventListener('keydown', event => {
-            if (event.key === 'Enter' && !event.isComposing) saveText();
+            if (event.key === 'Enter' && !event.isComposing && (!multiline || event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                saveText();
+            }
         });
         loadFonts();
         dialog.showModal();

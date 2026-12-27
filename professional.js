@@ -205,10 +205,31 @@
             const options = element('div', 'property-fields');
             options.id = 'sticker-label-options';
             options.hidden = true;
-            addSelect(options, 'sticker-label-language', 'Default label language',
+            const sheetDefaults = element('div', 'property-fields');
+            sheetDefaults.id = 'school-sheet-defaults';
+            addSelect(sheetDefaults, 'sticker-label-language', 'Sheet default label language',
                 schoolLabelLanguageOptions, refreshStickerFormat);
-            addSelect(options, 'sticker-label-separator', 'Default separator',
+            addSelect(sheetDefaults, 'sticker-label-separator', 'Sheet default separator',
                 schoolLabelSeparatorOptions, refreshStickerFormat);
+            const rowOptions = element('div', 'property-fields');
+            rowOptions.id = 'school-selected-row-options';
+            rowOptions.hidden = true;
+            options.append(sheetDefaults,rowOptions);
+            for (const [id,title] of Object.entries(schoolLabelGapControls)) {
+                const label = element('label', '', title);
+                const gap = element('input');
+                gap.id = id;
+                gap.type = 'number';
+                gap.min = '0';
+                gap.step = 'any';
+                gap.placeholder = 'Auto';
+                gap.onchange = () => {
+                    if (!gap.validity.valid) gap.value = '';
+                    if ($('pages').children.length) gen();
+                };
+                label.append(gap);
+                options.append(label);
+            }
             options.append(button('Edit printed label fonts', () => editPrintedLabelFont()));
             format.append(options);
             panes.Content.prepend(format);

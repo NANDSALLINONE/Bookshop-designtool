@@ -23,10 +23,15 @@ const schoolLabelLanguages = {
 };
 const schoolLabelLanguageOptions = [['en','English'], ['si','සිංහල'], ['ta','தமிழ்']];
 const schoolLabelSeparatorOptions = [[':','Colon (:)'], ['-','Dash (-)']];
+const schoolLabelGapControls = {
+    'school-gap-before': 'Gap before separator (mm)',
+    'school-gap-after': 'Gap after separator (mm)'
+};
 const schoolLabelDefaults = {
     'sticker-format': 'standard',
     'sticker-label-language': 'en',
-    'sticker-label-separator': ':'
+    'sticker-label-separator': ':',
+    ...Object.fromEntries(Object.keys(schoolLabelGapControls).map(id => [id,'']))
 };
 let mode = 'name_sticker';
 const BASE = [
@@ -227,7 +232,12 @@ function schoolLabelSettings(row) {
     const selectedLanguage = row?.schoolLabel?.language || $('sticker-label-language').value;
     const language = Object.hasOwn(schoolLabelLanguages, selectedLanguage) ? selectedLanguage : 'en';
     const separator = (row?.schoolLabel?.separator || $('sticker-label-separator').value) === '-' ? '-' : ':';
-    return {language, labels:schoolLabelLanguages[language], separator};
+    const gap = id => {
+        const value = $(id)?.value;
+        return value && Number.isFinite(+value) && +value >= 0 ? Number(value) : null;
+    };
+    return {language, labels:schoolLabelLanguages[language], separator,
+        before:gap('school-gap-before'), after:gap('school-gap-after')};
 }
 function currentStickerLineNames(row) {
     return schoolLabelSettings(row)?.labels || stickerLineNames[mode];
@@ -235,15 +245,16 @@ function currentStickerLineNames(row) {
 function schoolLabelRowControls(row) {
     const controls = document.createElement('div');
     controls.className = 'property-fields';
-    for (const [key, title, options] of [
-        ['language','Label language for this row',schoolLabelLanguageOptions],
-        ['separator','Separator for this row',schoolLabelSeparatorOptions]
+    for (const [key, title, options, defaultId] of [
+        ['language','Label language for this row',schoolLabelLanguageOptions,'sticker-label-language'],
+        ['separator','Separator for this row',schoolLabelSeparatorOptions,'sticker-label-separator']
     ]) {
         const label = document.createElement('label');
         const select = document.createElement('select');
         select.id = 'school-row-' + key;
         label.textContent = title;
-        select.replaceChildren(new Option('Use sheet default',''),
+        const sheetDefault = $(defaultId).selectedOptions[0]?.textContent;
+        select.replaceChildren(new Option(sheetDefault ? `Use sheet default (${sheetDefault})` : 'Use sheet default',''),
             ...options.map(([value,text]) => new Option(text,value)));
         select.value = row.schoolLabel?.[key] || '';
         select.onchange = () => {
@@ -271,6 +282,9 @@ function schoolFieldStyle(rowStyle, key, part) {
         ...rowStyle?.schoolFieldStyles?.[key]?.[part]
     };
 }
+function setStickerRowText(index, key, value) {
+    rows[index][key] = value;
+}
 function renderRows() {
     const schoolLabel = schoolLabelSettings();
     if ($('sticker-format-settings')) {
@@ -279,7 +293,14 @@ function renderRows() {
     }
     $('rows').innerHTML = heads() +
         rows.map((r, i) => `<tr class="${selected.rows===r?'selected-row':''}"><td><button type="button" onclick="selectRow('rows',${i})">${i+1}</button></td>` +
-            stickerLineKeys.map(key => `<td><input data-text-layer="${key}" value="${esc(r[key] ?? '')}" style="font-family:${esc(fontStack(stickerLineFont(r,key),!!schoolLabel))}" oninput="rows[${i}].${key}=this.value">`).join('') +
+            stickerLineKeys.map(key => {
+                const value = esc(r[key] ?? '');
+                const attributes = `data-text-layer="${key}" style="font-family:${esc(fontStack(stickerLineFont(r,key),!!schoolLabel))}" oninput="setStickerRowText(${i},'${key}',this.value)"`;
+                const control = schoolLabel && key === 'sc'
+                    ? `<textarea ${attributes} rows="2" placeholder="Enter a school name or add a line break">\n${value}</textarea>`
+                    : `<input ${attributes} value="${value}">`;
+                return `<td>${control}</td>`;
+            }).join('') +
             `<td><button type="button" class="dpk" data-i="${i}" data-d="${r.d}" onclick="openPick(this)"></button><td style="width:70px"><input type="number" value="${r.q}" oninput="rows[${i}].q=+this.value"><td><button onclick="rows.splice(${i},1);renderRows()">✕</button></tr>`).join('');
     paintPickers($('rows'));
 }
@@ -325,6 +346,10 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         el.dataset.x = '';
         t.classList.add('school-sticker-text');
         t.style.display = 'grid';
+        t.style.columnGap = '0';
+        const defaultGap = area ? (layout.gap ?? 1) + 'px' : '.5em';
+        t.style.setProperty('--school-gap-before', schoolLabel.before === null ? defaultGap : schoolLabel.before + 'mm');
+        t.style.setProperty('--school-gap-after', schoolLabel.after === null ? defaultGap : schoolLabel.after + 'mm');
         t.style.alignContent = ({top:'start',bottom:'safe end'})[layout.vertical] || 'safe center';
         delete t.dataset.smart;
         if (!area) t.style.height = '90%';
@@ -357,6 +382,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                 caption.lang = schoolLabel.language;
                 caption.textContent = label;
                 const separator = document.createElement('span');
+                separator.className = 'school-sticker-separator';
                 separator.textContent = schoolLabel.separator;
                 const captionStyle = schoolFieldStyle(style, x.key, 'caption');
                 const valueStyle = schoolFieldStyle(style, x.key, 'value');
@@ -1596,10 +1622,17 @@ for(const k of ['rows','shapeRows']){
   const prev=button('‹',()=>choose(i-1)),next=button('›',()=>choose(i+1));prev.setAttribute('aria-label','Previous row');next.setAttribute('aria-label','Next row');prev.disabled=i<=0;next.disabled=i>=a.length-1;nav.append(prev,sel,next);editor.append(nav);
   editor.dataset.row=String(i);
   const school = k === 'rows' && current && schoolLabelSettings(current);
-  if (school) editor.append(schoolLabelRowControls(current));
+  const rowOptions = k === 'rows' && $('school-selected-row-options');
+  if (rowOptions) {
+   const editingSelectedRow = Boolean(school && scope.rows === 'selected');
+   $('school-sheet-defaults').hidden = editingSelectedRow;
+   rowOptions.hidden = !editingSelectedRow;
+   rowOptions.replaceChildren();
+   if (school) (editingSelectedRow ? rowOptions : editor).append(schoolLabelRowControls(current));
+  }
   const labels = Array.from(table.rows[0]?.cells || [], cell => cell.textContent);
   if (school) labels.splice(1,stickerLineKeys.length,...school.labels);
-  if(current){const tr=table.rows[i+1];if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);
+  if(current){const tr=table.rows[i+1];if(tr){for(let j=1;j<tr.cells.length-1;j++){const source=tr.cells[j].querySelector('input,select,button,textarea');if(!source||(k==='shapeRows'&&source.disabled))continue;const label=document.createElement('label');label.textContent=labels[j]||'Details';const control=source.cloneNode(true);control.removeAttribute('id');control.value=source.value;control.removeAttribute('oninput');control.removeAttribute('onchange');control.removeAttribute('onclick');if(control.tagName==='BUTTON'){control.onclick=()=>openPick(control);}else{const event=control.tagName==='SELECT'?'change':'input';control.addEventListener(event,()=>{source.value=control.value;source.dispatchEvent(new Event(event,{bubbles:true}));refresh();});}label.append(control);
        editor.append(label);
        if (source.dataset.shapeMeasure) {
         const caption = document.createElement('span');
