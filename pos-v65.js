@@ -17,7 +17,7 @@ root.append(shortcuts);const body=node('div');body.className='pos-body';root.app
         if(latest) lastReceipt={...lastReceipt,...latest};
     }
 }).catch(error=>nsNotify(error.message));if(t==='stock')inventory(body);if(t==='labels')nsPosLabels.render(body,{
-    items,currency:cfg.currency||'LKR',shop:me.shop?.trim()||cfg.name,allowStock:stock(),...labelOptions
+    items,currency:cfg.currency||'LKR',shop:me.shop?.trim()||cfg.name,allowStock:stock(),ownerId:me.id,...labelOptions
 });if(t==='reports'||t==='dashboard')reports(body,t==='dashboard').catch(e=>body.append(node('p',e.message)));if(t==='settings'){body.classList.add('pos-settings');settings(body)}}
 async function loadCatalog() {
     const catalog=[];
