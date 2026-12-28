@@ -57,7 +57,54 @@ window.nsFreeDesign = (() => {
             if (available.includes(id) || id === 'free' || id === 'card')
                 tile(details, () => navigate(id), id === 'free' ? 'fd-featured' : '');
         }
-        const openPaper = hash => window.open('Paper-Studio.html'+hash,'_blank','noopener');
+        function openPaper(hash) {
+            const url = new URL('Paper-Studio.html?v=4c17205'+hash, location.href);
+            const panel = document.createElement('dialog');
+            panel.setAttribute('aria-label','Paper Studio');
+            panel.style.cssText='position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;border:none;background:#edf2fa;display:flex;flex-direction:column';
+            const bar = document.createElement('div');
+            bar.style.cssText='display:flex;gap:15px;align-items:center;background:#122748;color:white;padding:6px 14px;font:14px system-ui';
+            const back = document.createElement('button');
+            back.type='button';
+            back.textContent='← Design Studio';
+            back.style.cssText='background:white;color:#122748;border:0;border-radius:6px;padding:7px 12px;cursor:pointer';
+            const status = document.createElement('span');
+            status.textContent='Opening '+(hash?'Image to text':'Paper Studio')+'…';
+            const link = document.createElement('a');
+            link.href=url.href;
+            link.textContent='Open in this tab';
+            link.style.cssText='color:white;margin-left:auto';
+            const frame = document.createElement('iframe');
+            frame.title='Paper Studio and Image to text';
+            frame.style.cssText='width:100%;flex:1;min-height:0;border:none;display:block';
+            let initial,edited=false;
+            frame.onload=()=>{
+                try {
+                    if(!frame.contentDocument?.getElementById('desk')?.children.length)throw Error();
+                    status.textContent='Save your draft before leaving';
+                    const doc=frame.contentDocument;
+                    initial=doc.querySelector('section').innerHTML;
+                    doc.addEventListener('input',()=>{edited=true});
+                    new MutationObserver(()=>{edited=true}).observe(doc.getElementById('desk'),{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','width','style']});
+                    link.remove();
+                } catch {status.textContent='Unable to load the editor here. Try the direct link.'}
+            };
+            frame.src=url.href;
+            function leave(){
+                let changed=true;
+                try {changed=changed && (frame.contentDocument.querySelector('#result')?.value || frame.contentDocument.querySelector('section')?.innerHTML!==initial || edited)}catch{}
+                if(changed&&!confirm('Leave without saving? Unsaved edits or scanned text will be lost.'))return;
+                panel.close();
+                panel.remove();
+            }
+            back.onclick=leave;
+            panel.oncancel=e=>{e.preventDefault();leave()};
+            bar.append(back,status,link);
+            panel.append(bar,frame);
+            document.body.append(panel);
+            panel.showModal();
+        }
+
         tile(['Paper Studio','Create A4 exams, add logos and number questions','¶'],()=>openPaper(''));
         tile(['Image to text','Scan Sinhala and English on this device','▤'],()=>openPaper('#ocr'));
         if (pos) tile(['Point of Sale', 'Open billing and business tools', '▣'], pos);
