@@ -348,7 +348,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         t.style[cfg.is === 'left' ? 'paddingLeft' : 'paddingRight'] = (h * (cfg.iz || 70) / 100 * 0.9) + 'mm';
     if(area)Object.assign(t.style,boxStyle(area));
     t.style.textAlign = cfg.al || 'left';
-    if(area){t.dataset.smart='1';t.style.justifyContent=({top:'flex-start',bottom:'flex-end'})[layout.vertical]||'center';t.style.gap=(layout.gap??1)+'px';t.style.overflow='hidden';t.style.padding='1%';}
+    if(area){t.style.justifyContent=({top:'flex-start',bottom:'flex-end'})[layout.vertical]||'center';t.style.gap=(layout.gap??1)+'px';t.style.overflow='hidden';t.style.padding='1%';}
     if (schoolLabel) {
         el.classList.add('school-sticker');
         el.dataset.x = '';
@@ -359,8 +359,9 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         t.style.setProperty('--school-gap-before', schoolLabel.before === null ? defaultGap : schoolLabel.before + 'mm');
         t.style.setProperty('--school-gap-after', schoolLabel.after === null ? defaultGap : schoolLabel.after + 'mm');
         t.style.alignContent = ({top:'start',bottom:'safe end'})[layout.vertical] || 'safe center';
-        delete t.dataset.smart;
         if (!area) t.style.height = '90%';
+    } else {
+        if (!area) t.style.maxHeight = '100%';
     }
     lines.forEach((x, i) => {
         const d = document.createElement('div');
@@ -382,7 +383,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                 if (format.size) d.style.fontSize = format.size + 'pt';
             } else applyFormat(d, isName ? 'name' : 'other', style);
         }
-        if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
+        if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
         if (schoolLabel) {
             const value = document.createElement('span');
             value.className = 'school-sticker-value';
@@ -419,6 +420,8 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                 d.replaceChildren(value);
             }
             d.dataset.fitSize = d.style.fontSize;
+        } else {
+            d.dataset.stickerSize = d.style.fontSize;
         }
         t.appendChild(d);
     });
@@ -433,6 +436,28 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     return el;
 }
 function fit(root) {
+    const ink = document.createElement('canvas').getContext('2d');
+    const lineHeights = new Map();
+    for (const line of root.querySelectorAll('.stk .ln')) {
+        const cells = line.closest('.school-sticker') ? [...line.children] : [line];
+        for (const cell of cells) {
+            const css = getComputedStyle(cell);
+            const font = `${css.fontStyle} ${css.fontWeight} 100px ${css.fontFamily}`;
+            const key = JSON.stringify([font,cell.textContent]);
+            if (!lineHeights.has(key)) {
+                // Fallback glyphs and combining marks can extend beyond the selected font's box.
+                ink.font = font;
+                const glyphs = ink.measureText(cell.textContent);
+                const ascent = glyphs.fontBoundingBoxAscent ?? 80;
+                const descent = glyphs.fontBoundingBoxDescent ?? 20;
+                const overhang = Math.max(0,glyphs.actualBoundingBoxAscent-ascent,glyphs.actualBoundingBoxDescent-descent);
+                // Leave room for baseline rounding at small sizes and different print resolutions.
+                lineHeights.set(key,Math.max(1.25,(ascent+descent+2*overhang)/100+.16));
+            }
+            cell.style.lineHeight = lineHeights.get(key);
+        }
+        line.style.fontSize = line.dataset.fitSize ?? line.dataset.stickerSize;
+    }
     root.querySelectorAll('.ln:not([data-fit-size])').forEach(d => {
         let s = parseFloat(d.style.fontSize);
         while (d.scrollWidth > d.clientWidth + 1 && s > 1) {
@@ -440,17 +465,16 @@ function fit(root) {
             d.style.fontSize = s + 'pt';
         }
     });
-    root.querySelectorAll('[data-smart]').forEach(t=>{const a=[...t.children];for(let i=0;i<100&&t.scrollHeight>t.clientHeight+1;i++){let changed=false;for(const d of a){const n=parseFloat(d.style.fontSize);if(n>1){d.style.fontSize=Math.max(1,n-.5)+'pt';changed=true;}}if(!changed)break;}});
-    for (const text of root.querySelectorAll('.school-sticker-text')) {
+    for (const text of root.querySelectorAll('.stk > .t')) {
         const lines = [...text.children];
-        const sizes = lines.map(line => parseFloat(line.dataset.fitSize));
+        if (text.scrollHeight<=text.clientHeight+1 &&
+            !lines.some(line=>line.scrollWidth>line.clientWidth+1)) continue;
+        const sizes = lines.map(line => parseFloat(line.style.fontSize));
         const resize = factor => lines.forEach((line, index) => {
             line.style.fontSize = Math.max(.5, sizes[index] * factor) + 'pt';
         });
-        resize(1);
         const overflows = () => text.scrollHeight > text.clientHeight + 1 ||
             lines.some(line => line.scrollWidth > line.clientWidth + 1);
-        if (!overflows()) continue;
         let low = 0, high = 1;
         for (let i = 0; i < 9; i++) {
             const middle = (low + high) / 2;
@@ -530,7 +554,7 @@ function gen() {
     if (!r)
         return;
     pageStyle(r.pw, r.ph);
-    if (schoolLabelSettings() && document.fonts.status === 'loading') {
+    if (document.fonts.status === 'loading') {
         document.fonts.ready.then(() => fit($('pages')));
     }
     const unit = (mode === 'cover' ? 'cover' : 'sticker') + (r.count === 1 ? '' : 's');

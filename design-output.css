@@ -23,6 +23,7 @@
 .ns-pdf-pages .edu-sheet [lang="si"] {font-family:"NS Picture Sinhala","Nirmala UI",sans-serif}
 .ns-pdf-pages .edu-sheet [lang="ta"] {font-family:"NS Picture Tamil","Nirmala UI",sans-serif}
 @media print {.ns-bottom-controls,.ns-pdf-pages,.pos-shortcuts {display:none!important}}
+.stk .ln { overflow: visible; }
 .school-sticker .school-sticker-text {
     grid-template-columns: max-content minmax(0, var(--school-gap-before))
         max-content minmax(0, var(--school-gap-after)) minmax(min(25%, 12mm), 1fr);
@@ -34,7 +35,6 @@
     grid-template-columns: subgrid;
     align-items: baseline;
     min-width: 0;
-    overflow: visible;
 }
 .school-sticker .ln strong { grid-column: 1; white-space: nowrap; }
 .school-sticker .ln strong[lang="si"] { font-family: "NS Picture Sinhala", "Nirmala UI", sans-serif; }
