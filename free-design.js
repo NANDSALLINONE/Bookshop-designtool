@@ -57,6 +57,9 @@ window.nsFreeDesign = (() => {
             if (available.includes(id) || id === 'free' || id === 'card')
                 tile(details, () => navigate(id), id === 'free' ? 'fd-featured' : '');
         }
+        const openPaper = hash => window.open('Paper-Studio.html'+hash,'_blank','noopener');
+        tile(['Paper Studio','Create A4 exams, add logos and number questions','¶'],()=>openPaper(''));
+        tile(['Image to text','Scan Sinhala and English on this device','▤'],()=>openPaper('#ocr'));
         if (pos) tile(['Point of Sale', 'Open billing and business tools', '▣'], pos);
         host.append(grid);
     }
