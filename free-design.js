@@ -166,6 +166,12 @@ window.nsFreeDesign = (() => {
         }
         return inside;
     }
+    function traceLasso(ctx,points) {
+        ctx.beginPath();
+        ctx.moveTo(...points[0]);
+        for(const point of points.slice(1))ctx.lineTo(...point);
+        ctx.closePath();
+    }
     const editors=new WeakMap();
 
     function mount(root, key, back, preset) {
@@ -177,7 +183,7 @@ window.nsFreeDesign = (() => {
             pages:doc.pages.map((page,n)=>n===index?{...page,layers:items}:page)});
         const snapshot=()=>({project,selection,pageIndex});
         let tool='select', space=false, pan, gridVisible=false, snap=false, autoSelect=true, multiSelect=false;
-        let alignTarget='selection',easyMode=true,transformExpanded=false,lasso,penPointer,penNodes=[],penHover=null;
+        let alignTarget='selection',easyMode=true,transformExpanded=false,lasso,cutRegion,penPointer,penNodes=[],penHover=null;
         const preferenceKey='ns-design-auto-select:'+key;
         const easyPreference='ns-design-easy-mode:'+key;
         try {
@@ -313,6 +319,12 @@ window.nsFreeDesign = (() => {
             button('+ Line',()=>{useTool('select');add('line');},'line'));
         const toolContext=make('div','','fd-contextual');
         const toolHint=make('span','','fd-tool-hint');
+        const lassoActions=make('div','','fd-rotate-actions');
+        const lassoMode=field(lassoActions,'Lasso mode',select([
+            ['layers','Select layers'],['image','Cut image area']
+        ],'layers'),()=>clearDrawing());
+        const cutButton=button('Cut to new layer',cutLassoImage);
+        lassoActions.append(cutButton);
         const penActions=make('div','','fd-buttons');
         const finishPen=button('Finish path',()=>completePath(false));
         const closePen=button('Close path',()=>completePath(true));
@@ -323,14 +335,19 @@ window.nsFreeDesign = (() => {
         const angleField=field(rotateActions,'Rotate (°)',input('number',0,-360,360),angle=>rotateSelected(Number(angle)));
         rotateActions.append(button('−15°',()=>rotateSelected(activeLayer().angle-15),'rotate-left'),
             button('+15°',()=>rotateSelected(activeLayer().angle+15),'rotate-right'));
-        toolContext.append(toolHint,penActions,rotateActions);
+        toolContext.append(lassoActions,toolHint,penActions,rotateActions);
         toolbar.append(toolContext);
         function updateToolOptions() {
             const current=activeLayer();
             const artworkTool=tool==='lasso'||tool==='pen';
-            toolHint.textContent=tool==='lasso'?'Draw around layer centers to select them. Hold Shift to add to the selection.':
+            toolHint.textContent=tool==='lasso'?(lassoMode.value==='image'
+                ?(lassoImage()?'Draw around the part of the image to cut.':'Select one visible, unlocked image layer in Layers.')
+                :'Draw around layer centers to select them. Hold Shift to add to the selection.'):
                 tool==='pen'?'Click for corners, drag for curves, then finish or close the path.':'';
             toolHint.hidden=!artworkTool;
+            lassoActions.hidden=tool!=='lasso';
+            cutButton.hidden=lassoMode.value!=='image';
+            cutButton.disabled=processing||!cutRegion||cutRegion.layer!==lassoImage();
             penActions.hidden=tool!=='pen';
             finishPen.disabled=penNodes.length<2;
             closePen.disabled=penNodes.length<3;
@@ -628,7 +645,7 @@ window.nsFreeDesign = (() => {
                 patch(layer.id,{angle:((angle%360)+360)%360});
         }
         function clearDrawing(redraw=true) {
-            lasso=null;penPointer=null;penNodes=[];penHover=null;
+            lasso=null;cutRegion=null;penPointer=null;penNodes=[];penHover=null;
             if(redraw!==false){updateToolOptions();drawPreview();}
         }
         function completePath(closed) {
@@ -682,6 +699,69 @@ window.nsFreeDesign = (() => {
             } else {
                 const width=img.naturalWidth*scale,height=img.naturalHeight*scale;
                 ctx.drawImage(img,(w-width)/2,(h-height)/2,width,height);
+            }
+        }
+        function lassoImage() {
+            const layer=activeLayer();
+            return selection.length===1&&layer?.type==='image'&&!layer.hidden&&!layer.locked?layer:null;
+        }
+        async function cutLassoImage() {
+            const layer=lassoImage(),region=cutRegion;
+            if(processing||!region||region.layer!==layer)return;
+            if(layers().length>=limit)throw Error('This page supports up to 50 layers.');
+            const original=project,index=pageIndex;
+            processing=true;updateToolOptions();
+            try {
+                const image=await imageFor(layer.src).ready;
+                const {w,h,angle}=layer;
+                const remaining=make('canvas'),piece=make('canvas');
+                const scale=Math.min(3200/Math.max(w,h),Math.sqrt(4000000/(w*h)),
+                    Math.max(1,Math.min(image.naturalWidth/w,image.naturalHeight/h)));
+                remaining.width=Math.max(1,Math.round(w*scale));
+                remaining.height=Math.max(1,Math.round(h*scale));
+                const sx=remaining.width/w,sy=remaining.height/h;
+                const flipX=layer.flippedX?-1:1,flipY=layer.flippedY?-1:1;
+                const points=region.points.map(([x,y])=>{
+                    const [dx,dy]=rotate(x-layer.x-w/2,y-layer.y-h/2,-radians(angle));
+                    return [(w/2+dx*flipX)*sx,(h/2+dy*flipY)*sy];
+                });
+                function cropBounds(axis,edge,minimum) {
+                    const coordinates=points.map(point=>point[axis]);
+                    const start=Math.max(0,Math.floor(Math.min(...coordinates)));
+                    const end=Math.min(edge,Math.ceil(Math.max(...coordinates)));
+                    if(end<=start)throw Error('Draw the lasso over part of the selected image.');
+                    const size=Math.min(edge,Math.max(end-start,Math.ceil(minimum)));
+                    return [value(Math.floor((start+end-size)/2),0,edge-size),size];
+                }
+                const [left,width]=cropBounds(0,remaining.width,12*sx);
+                const [top,height]=cropBounds(1,remaining.height,12*sy);
+                const base=remaining.getContext('2d');
+                base.scale(sx,sy);paintImage(base,layer,image);base.resetTransform();
+                piece.width=width;piece.height=height;
+                const cut=piece.getContext('2d',{willReadFrequently:true});
+                cut.translate(-left,-top);
+                traceLasso(cut,points);cut.clip('evenodd');cut.drawImage(remaining,0,0);
+                const pixels=cut.getImageData(0,0,width,height).data;
+                if(!pixels.some((channel,i)=>i%4===3&&channel))
+                    throw Error('The selection contains no visible image pixels.');
+                base.globalCompositeOperation='destination-out';
+                traceLasso(base,points);base.fill('evenodd');
+                const [remainingSrc,pieceSrc]=await Promise.all([remaining,piece].map(async canvas=>
+                    fileData(await blobOf(canvas,'image/png'))));
+                if(project!==original||pageIndex!==index||cutRegion!==region||lassoImage()!==layer)
+                    return report('The selection changed. Draw it again to cut it out.');
+                const [dx,dy]=rotate(((left+width/2)/sx-w/2)*flipX,((top+height/2)/sy-h/2)*flipY,radians(angle));
+                const cutWidth=Math.max(12,width/sx),cutHeight=Math.max(12,height/sy);
+                const extracted={...layer,id:newId(),name:(layer.name.slice(0,93)+' cutout').slice(0,100),
+                    src:pieceSrc,imageFit:'stretch',shadow:false,strokeWidth:0,w:cutWidth,h:cutHeight,
+                    x:layer.x+(w-cutWidth)/2+dx,y:layer.y+(h-cutHeight)/2+dy};
+                const next=layers().flatMap(item=>item.id===layer.id
+                    ?[{...layer,src:remainingSrc,imageFit:'stretch'},extracted]:[item]);
+                useTool('select');
+                commit(withLayers(next),[extracted.id]);
+                report('Image cutout added as a new layer.');
+            } finally {
+                processing=false;updateToolOptions();
             }
         }
         function applyStroke(ctx,layer,width=layer.strokeWidth) {
@@ -802,13 +882,13 @@ window.nsFreeDesign = (() => {
                 }
                 ctx.restore();
             }
-            if(lasso||penNodes.length) {
+            const outline=lasso?.points||(cutRegion?.layer===lassoImage()?cutRegion?.points:null);
+            if(outline||penNodes.length) {
                 ctx.save();
                 ctx.strokeStyle='#6755df';ctx.fillStyle='#6755df26';ctx.lineWidth=1.5*scale;
                 ctx.beginPath();
-                if(lasso) {
-                    lasso.points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
-                    ctx.closePath();ctx.fill();ctx.setLineDash([4*scale,3*scale]);ctx.stroke();
+                if(outline) {
+                    traceLasso(ctx,outline);ctx.fill('evenodd');ctx.setLineDash([4*scale,3*scale]);ctx.stroke();
                 } else {
                     const nodes=penHover&&!penPointer?[...penNodes,penHover]:penNodes;
                     tracePath(ctx,nodes,false);ctx.stroke();
@@ -1029,8 +1109,11 @@ window.nsFreeDesign = (() => {
                 sheet.focus({preventScroll:true});
                 const scale=project.width/sheet.getBoundingClientRect().width;
                 if(tool==='lasso') {
+                    const imageMode=lassoMode.value==='image',layer=imageMode?lassoImage():null;
+                    if(imageMode&&(!layer||processing))return;
+                    cutRegion=null;updateToolOptions();
                     lasso={id:event.pointerId,points:[[x,y]],step:2*scale,
-                        additive:event.shiftKey||event.ctrlKey||event.metaKey};
+                        additive:event.shiftKey||event.ctrlKey||event.metaKey,layer};
                 } else {
                     const first=penNodes[0];
                     if(penNodes.length>=3&&Math.hypot(x-first.x,y-first.y)<=12*scale) {
@@ -1075,7 +1158,7 @@ window.nsFreeDesign = (() => {
         sheet.onpointermove=event=>{
             if(lasso?.id===event.pointerId) {
                 const [x,y]=point(event),[lastX,lastY]=lasso.points.at(-1);
-                if(Math.hypot(x-lastX,y-lastY)>=lasso.step) {
+                if(lasso.points.length<4096&&Math.hypot(x-lastX,y-lastY)>=lasso.step) {
                     lasso.points.push([x,y]);drawPreview();
                 }
                 return;
@@ -1116,10 +1199,13 @@ window.nsFreeDesign = (() => {
         };
         function endGesture(event, cancelled) {
             if(lasso?.id===event.pointerId) {
-                const {points,additive}=lasso;lasso=null;
+                const {points,additive,layer}=lasso;lasso=null;
                 if(!cancelled&&points.length>=3) {
-                    const inside=layers().filter(layer=>!layer.hidden&&insideLasso(layer.x+layer.w/2,layer.y+layer.h/2,points));
-                    selection=[...new Set([...(additive?selection:[]),...inside.map(layer=>layer.id)])];
+                    if(layer)cutRegion={points,layer};
+                    else {
+                        const inside=layers().filter(layer=>!layer.hidden&&insideLasso(layer.x+layer.w/2,layer.y+layer.h/2,points));
+                        selection=[...new Set([...(additive?selection:[]),...inside.map(layer=>layer.id)])];
+                    }
                 }
                 render();
                 return;
@@ -1165,7 +1251,7 @@ window.nsFreeDesign = (() => {
                 if(k==='z'&&!event.shiftKey&&tool==='pen'&&penNodes.length&&!penPointer) {
                     penNodes.pop();updateToolOptions();drawPreview();
                 } else if(k==='y'||event.shiftKey)step(redo,undo);else step(undo,redo);
-            } else if(k==='escape'&&(penNodes.length||lasso)) {
+            } else if(k==='escape'&&(penNodes.length||lasso||cutRegion)) {
                 event.preventDefault();clearDrawing();
             } else if(k==='enter'&&event.target===sheet&&tool==='pen') {
                 event.preventDefault();
