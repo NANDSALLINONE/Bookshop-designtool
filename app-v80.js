@@ -227,6 +227,14 @@ function stickerLineFont(row, key) {
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
         typography('rows',group,row.style?.[group]);
 }
+function stickerLineFormat(style, key) {
+    const group = key === 'n' ? 'name' : 'other';
+    return {
+        ...(style?.[group] || formatState[group]),
+        ...defaults.rows.lineFormats?.[key],
+        ...style?.lineFormats?.[key]
+    };
+}
 function schoolLabelSettings(row) {
     if (mode !== 'name_sticker' || $('sticker-format')?.value !== 'school') return null;
     const selectedLanguage = row?.schoolLabel?.language || $('sticker-label-language').value;
@@ -367,7 +375,13 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         const isName = typeof x==='object' ? x.group==='name' : i===0;
         d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), !!schoolLabel);
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
-        if (!label) applyFormat(d, isName ? 'name' : 'other', style);
+        if (!label) {
+            if (stickerLineKeys.includes(x?.key)) {
+                const format = stickerLineFormat(style, x.key);
+                paintTextFormat(d, format);
+                if (format.size) d.style.fontSize = format.size + 'pt';
+            } else applyFormat(d, isName ? 'name' : 'other', style);
+        }
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';d.style.whiteSpace='nowrap';d.style.lineHeight='1.15';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
         if (schoolLabel) {
             const value = document.createElement('span');
@@ -1473,15 +1487,32 @@ function lineFontChoices(value, defaultLabel) {
 function paintLineFontControls() {
     const root = $('sticker-line-fonts');
     if (!root) return;
-    const rowScope = scope.rows === 'selected' && selected.rows;
+    const row = scope.rows === 'selected' ? selected.rows : null;
+    const school = schoolLabelSettings(row);
+    $('sticker-line-format-help').hidden = !school;
+    const labels = currentStickerLineNames(row);
     for (const [index,key] of stickerLineKeys.entries()) {
         const control = root.querySelector(`[data-line-font="${key}"]`);
-        const value = (rowScope ? selected.rows.style?.lineFonts?.[key] : defaults.rows.lineFonts?.[key]) || '';
-        const label = control.previousElementSibling;
-        label.textContent = currentStickerLineNames(rowScope || null)[index] + ' font';
-        control.replaceChildren(...lineFontChoices(value, rowScope ? 'Use all-rows setting' : 'Use group font')
+        const line = control.closest('fieldset');
+        const label = labels[index];
+        line.querySelector('legend').textContent = label;
+        control.setAttribute('aria-label', label + ' font');
+        const owner = row ? row.style : defaults.rows;
+        const value = (school ? owner?.schoolFieldStyles?.[key]?.value?.font : owner?.lineFonts?.[key]) || '';
+        const fallback = school ? 'Use inherited font' : row ? 'Use all-rows setting' : 'Use group font';
+        control.replaceChildren(...lineFontChoices(value, fallback)
             .map(([name,text]) => new Option(text,name)));
         control.value = value;
+        const format = school ? schoolFieldStyle(row?.style, key, 'value') : stickerLineFormat(row?.style, key);
+        const size = line.querySelector('input[type=number]');
+        const sizeGroup = key === 'n' ? 's1' : 's2';
+        size.setAttribute('aria-label', label + ' size (pt)');
+        size.value = (school ? owner?.schoolFieldStyles?.[key]?.value?.size : owner?.lineFormats?.[key]?.size) ?? '';
+        size.placeholder = format.size ?? typography('rows', sizeGroup, row?.style?.[sizeGroup]);
+        for (const button of line.querySelectorAll('[data-line-style]')) {
+            button.setAttribute('aria-label', label + ' ' + button.title.toLowerCase());
+            button.setAttribute('aria-pressed', Boolean(format[button.dataset.lineStyle]));
+        }
     }
     paintSchoolFieldControls();
 }
@@ -1523,13 +1554,11 @@ function paintSchoolFieldControls() {
         button.setAttribute('aria-pressed',Boolean(style[button.dataset.schoolStyle]));
     });
 }
-function changeSchoolFieldStyle(prop, value) {
-    const key = $('school-format-field').value;
-    const part = $('school-format-part').value;
+function changeSchoolFieldStyle(prop, value, key = $('school-format-field').value, part = $('school-format-part').value) {
     const row = scope.rows === 'selected' ? selected.rows : null;
     const owner = row ? (row.style ??= {}) : defaults.rows;
     if (prop === 'size' && value !== '' && (!Number.isFinite(+value) || +value < .5 || +value > 200)) {
-        paintSchoolFieldControls();
+        paintLineFontControls();
         return;
     }
     for (const id of key === 'all' ? stickerLineKeys : [key]) {
@@ -1546,7 +1575,7 @@ function changeSchoolFieldStyle(prop, value) {
             }
         }
     }
-    paintSchoolFieldControls();
+    paintLineFontControls();
     if ($('pages').children.length) gen();
     window.dispatchEvent(new Event('ns-edit-completed'));
 }
@@ -1562,6 +1591,35 @@ function updateStickerLineFont(key, value) {
     }
     renderRows();
     refreshFormatting('name');
+}
+function updateStickerLineStyle(key, prop, value) {
+    const row = scope.rows === 'selected' ? selected.rows : null;
+    if (schoolLabelSettings(row)) {
+        changeSchoolFieldStyle(prop, value, key, 'value');
+        return;
+    }
+    if (prop === 'font') {
+        updateStickerLineFont(key, value);
+        return;
+    }
+    if (prop === 'size' && value !== '' && (!Number.isFinite(+value) || +value < .5 || +value > 200)) {
+        paintLineFontControls();
+        return;
+    }
+    const owner = row ? (row.style ??= {}) : defaults.rows;
+    if (value === '') {
+        if (owner.lineFormats?.[key]) delete owner.lineFormats[key][prop];
+    } else {
+        ((owner.lineFormats ??= {})[key] ??= {})[prop] = prop === 'size' ? Number(value) : value;
+    }
+    if (!row) {
+        for (const entry of rows) {
+            if (entry.style?.lineFormats?.[key]) delete entry.style.lineFormats[key][prop];
+        }
+    }
+    paintLineFontControls();
+    refreshFormatting('name');
+    window.dispatchEvent(new Event('ns-edit-completed'));
 }
 function selectRow(k,i){selected[k]=entries(k)[i];scope[k]='selected';syncScope(k);k==='rows'?renderRows():renderShapes();}
 function changeScope(k,v){if(v==='selected'&&!entries(k).includes(selected[k]))selected[k]=entries(k)[0];scope[k]=v;syncScope(k);k==='rows'?renderRows():renderShapes();}

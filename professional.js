@@ -166,20 +166,43 @@
         fontStatus.hidden = true;
         panes.Typography.append(fontHelp, fontStatus);
         if (kind === 'rows') {
-            const [panel, lineFonts] = details('Default fonts by line', 'sticker-line-fonts');
+            const [panel, lineFonts] = details('Font and style by line', 'sticker-line-fonts');
             panel.open = true;
+            const help = element('small', '', 'These controls style the entered text on the right. Use School field formatting to style the printed labels.');
+            help.id = 'sticker-line-format-help';
+            help.hidden = true;
+            lineFonts.append(help);
             for (const key of stickerLineKeys) {
+                const line = element('fieldset', 'sticker-line-format');
+                const legend = element('legend');
                 const label = element('label');
-                const text = element('span');
+                label.textContent = 'Font';
                 const select = element('select');
                 select.id = 'sticker-line-font-' + key;
-                text.id = select.id + '-label';
-                select.setAttribute('aria-labelledby', text.id);
                 select.dataset.lineFont = key;
-                select.onchange = () => updateStickerLineFont(key, select.value);
-                label.htmlFor = select.id;
-                label.append(text, select);
-                lineFonts.append(label);
+                select.onchange = () => updateStickerLineStyle(key, 'font', select.value);
+                label.append(select);
+                const sizeLabel = element('label', '', 'Size (pt)');
+                const size = element('input');
+                size.type = 'number';
+                size.dataset.x = '';
+                size.min = '.5';
+                size.max = '200';
+                size.step = 'any';
+                size.onchange = () => {
+                    if (!size.validity.valid) paintLineFontControls();
+                    else updateStickerLineStyle(key, 'size', size.value);
+                };
+                sizeLabel.append(size);
+                const toggles = element('div', 'fmtbar');
+                for (const [prop,title] of [['bold','Bold'],['italic','Italic'],['underline','Underline']]) {
+                    const toggle = button(title[0], () => updateStickerLineStyle(key, prop, toggle.getAttribute('aria-pressed') !== 'true'));
+                    toggle.title = title;
+                    toggle.dataset.lineStyle = prop;
+                    toggles.append(toggle);
+                }
+                line.append(legend, label, sizeLabel, toggles);
+                lineFonts.append(line);
             }
             panes.Typography.append(panel);
         }
@@ -269,7 +292,7 @@
             fieldDetails.id = 'school-format-details';
             fieldDetails.append(toggles,colorLabel,button('Reset field formatting', () => changeSchoolFieldStyle('reset')));
             schoolFields.append(fieldDetails);
-            panes.Typography.prepend(schoolPanel);
+            panes.Typography.querySelector('#sticker-line-fonts').parentElement.after(schoolPanel);
             const [optional] = details('Optional text lines', 'optional-line-settings');
             panes.Content.append(optional);
             const [templates, templateFields] = details('Apply templates to all rows');
@@ -443,6 +466,7 @@
         // Initialize independent drafts the first time each product is opened.
         rows = [{n:'',c:'',s:'',sc:'',q:1,d:-1}];
         delete defaults.rows.lineFonts;
+        delete defaults.rows.lineFormats;
         delete defaults.rows.schoolFieldStyles;
         switchMode(product);
         if (saved) restore('rows',saved.data,saved.preview,saved.row);

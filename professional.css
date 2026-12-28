@@ -233,6 +233,15 @@
     .property-details summary,[id^="fx-"] summary {font-weight:650;cursor:pointer;font-size:12px}
     .property-details[open] summary,[id^="fx-"][open] summary {margin-bottom:9px}
     .property-details fieldset {margin:0!important;padding:0!important;border:0!important;min-width:0}
+    .sticker-line-format {
+        display:grid;grid-template-columns:minmax(0,1fr) 68px;gap:6px 8px;
+    }
+    .sticker-line-format legend {font-weight:650;padding:0;margin-bottom:4px}
+    .sticker-line-format select,.sticker-line-format input {width:100%;min-width:0}
+    .sticker-line-format .fmtbar {grid-column:1/-1}
+    .sticker-line-format [data-line-style=bold] {font-weight:700}
+    .sticker-line-format [data-line-style=italic] {font-style:italic}
+    .sticker-line-format [data-line-style=underline] {text-decoration:underline}
     #app>.ui .entry-panel {margin:0;box-shadow:none}
     .entry-panel .action-bar {margin-top:8px}
     .entry-panel .action-bar button {font-size:12px}
