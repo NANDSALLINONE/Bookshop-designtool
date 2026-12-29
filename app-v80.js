@@ -7,6 +7,7 @@ let me;
 let designs = [];
 let fonts = [];
 const fontLoadErrors = new Set();
+const capturePreviewViewport = new WeakMap();
 let rows = [{ n: '', c: '', s: '', sc: '', q: 1, d: -1 }];
 let ownerMap = {};
 let img = null;
@@ -627,7 +628,8 @@ function buildSheet(box, o) {
     const per=cols*rw;
     const ox = packing==='center' ? (pw - (cols * w + (cols - 1) * g)) / 2 : m;
     const oy = packing==='center' ? (ph - (rw * h + (rw - 1) * g)) / 2 : m;
-    box.innerHTML = '';
+    capturePreviewViewport.get(box)?.();
+    box.replaceChildren();
     let pg;
     items.forEach(({ L, d, style, row, schoolLabel }, i) => {
         if (i % per === 0) {
@@ -1065,6 +1067,7 @@ function buildShapes(box, {settings = shapeOutputSettings(), reprint} = {}) {
         }
     }
     items.sort((a,b) => b.r.h-a.r.h || b.r.w-a.r.w);
+    capturePreviewViewport.get(box)?.();
     box.replaceChildren();
     let pg, rectangles, x, y, rowH, tooBig = 0;
     function newPage() {
@@ -1807,17 +1810,57 @@ renderShapes=function(){syncScope('shapeRows');originalRenderShapes();};
 for (const id of ['pages','spages']) {
  const box=document.getElementById(id), work=box.parentElement, tabs=document.getElementById(id+'-tabs'), bar=work.querySelector('.zoom-bar'), range=bar.querySelector('input');
  let index=0, scale=1, auto=true;
+ let pendingViewport;
  const list=()=>Array.from(box.children).filter(p=>p.classList.contains('page'));
+ capturePreviewViewport.set(box,()=>{
+  // Save before replacing pages, since the browser can clamp scrolling as soon as the old page is removed.
+  pendingViewport ??= {index,top:box.scrollTop,left:box.scrollLeft};
+ });
  function layout(){
-  const pages=list(), p=pages[index]; if(!p||!box.clientWidth||!box.clientHeight)return;
-  const w=parseFloat(p.style.width)*96/25.4,h=parseFloat(p.style.height)*96/25.4;
-  if(auto)scale=Math.min((box.clientWidth-32)/w,(box.clientHeight-32)/h,2);
+  const pages=list(), page=pages[index];
+  if(!page||!box.clientWidth||!box.clientHeight)return;
+  const w=parseFloat(page.style.width)*96/25.4,h=parseFloat(page.style.height)*96/25.4;
+  if(auto){
+   const css=getComputedStyle(box);
+   const content=(size,...insets)=>size-insets.reduce((sum,inset)=>sum+(parseFloat(css[inset])||0),0);
+   const width=content(box.offsetWidth,'paddingLeft','paddingRight','borderLeftWidth','borderRightWidth');
+   const height=content(box.offsetHeight,'paddingTop','paddingBottom','borderTopWidth','borderBottomWidth');
+   scale=Math.min(width/w,height/h);
+  }
   scale=Math.max(.05,Math.min(2,scale));
-  pages.forEach((el,i)=>{el.toggleAttribute('data-inactive',i!==index);el.style.zoom=i===index?String(scale):'1';});
-  range.value=Math.round(scale*100);bar.querySelector('.zoom-value').textContent=Math.round(scale*100)+'%';
+  pages.forEach((el,i)=>{
+   el.toggleAttribute('data-inactive',i!==index);
+   el.style.zoom=i===index?String(scale):'1';
+  });
+  range.value=Math.round(scale*100);
+  bar.querySelector('.zoom-value').textContent=Math.round(scale*100)+'%';
   box.dispatchEvent(new Event('ns-preview-layout'));
  }
- function select(n){const pages=list();index=Math.max(0,Math.min(n,pages.length-1));tabs.replaceChildren();pages.forEach((p,i)=>{const b=document.createElement('button');b.type='button';b.textContent='Page '+(i+1);b.setAttribute('role','tab');b.setAttribute('aria-selected',String(i===index));b.tabIndex=i===index?0:-1;b.onclick=()=>select(i);tabs.append(b);});bar.querySelector('.page-count').textContent=pages.length?(index+1)+' / '+pages.length:'0 / 0';bar.querySelector('[data-z=prev]').disabled=index===0;bar.querySelector('[data-z=next]').disabled=index>=pages.length-1;layout();box.scrollTop=0;box.scrollLeft=0;}
+ function select(n,viewport){
+  const pages=list();
+  index=Math.max(0,Math.min(n,pages.length-1));
+  if(tabs.children.length!==pages.length){
+   tabs.replaceChildren(...pages.map((_,i)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent='Page '+(i+1);
+    button.setAttribute('role','tab');
+    button.onclick=()=>select(i);
+    return button;
+   }));
+  }
+  [...tabs.children].forEach((button,i)=>{
+   button.setAttribute('aria-selected',String(i===index));
+   button.tabIndex=i===index?0:-1;
+  });
+  bar.querySelector('.page-count').textContent=pages.length?(index+1)+' / '+pages.length:'0 / 0';
+  bar.querySelector('[data-z=prev]').disabled=index===0;
+  bar.querySelector('[data-z=next]').disabled=index>=pages.length-1;
+  layout();
+  const samePage=viewport?.index===index && pages.length>0;
+  box.scrollTop=samePage?viewport.top:0;
+  box.scrollLeft=samePage?viewport.left:0;
+ }
  bar.addEventListener('click',e=>{const z=e.target.closest('[data-z]')?.dataset.z;if(!z)return;if(z==='prev'||z==='next'){select(index+(z==='next'?1:-1));return;}auto=z==='fit';if(z==='actual')scale=1;if(z==='in')scale+=.1;if(z==='out')scale-=.1;layout();});
  range.addEventListener('input',()=>{auto=false;scale=Number(range.value)/100;layout();});
  nsDesignOutput.wheel(box,()=>list()[index],factor=>{auto=false;scale*=factor;layout();});
@@ -1826,7 +1869,11 @@ for (const id of ['pages','spages']) {
  save.textContent='Save PDF';
  save.onclick=()=>id==='pages'?savePdf():savePdfShapes();
  bar.append(save);
- new MutationObserver(()=>select(index)).observe(box,{childList:true});
+ new MutationObserver(()=>{
+  const viewport=pendingViewport;
+  pendingViewport=undefined;
+  select(index,viewport);
+ }).observe(box,{childList:true});
  new ResizeObserver(layout).observe(box);select(0);
 }
 
