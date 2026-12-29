@@ -36,6 +36,7 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             return control;
         }));
         textTool.disabled = keyboardTool.disabled = templateTool.disabled = !row;
+        portraitSheetTool.hidden = mode !== 'name_sticker';
         updateLayerSelection();
         if (focusedLayer) layers.querySelector('[data-layer="' + focusedLayer + '"]')?.focus({preventScroll:true});
     }
@@ -66,7 +67,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         const product=mode;
         nsSuiteArt.open(product,art=>nsSuiteArt.saveTemplate(product,art));
     });
-    extraTools.append(keyboardTool, ideasTool, artTool);
+    const portraitSheetTool = button('Portrait subject sheet',() => openPortraitStickerSheet());
+    extraTools.append(keyboardTool, ideasTool, artTool, portraitSheetTool);
     toolBar.append(primaryTools, extraTools);
     work.prepend(toolBar);
 

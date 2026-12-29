@@ -36,6 +36,7 @@ nsIllustratedStickerTemplates.push(...[
     [-4215, 'Dino Explorer', 'portrait-dino-explorer', {shift:-3,compactDetails:true}],
     [-4216, 'Ocean Discovery', 'portrait-ocean-discovery', {shift:-3,compactDetails:true}],
     [-4217, 'Space Adventure', 'portrait-space-adventure', {shift:-3,compactDetails:true,subjectColor:'#ffffff'}],
+    [-4218, 'Music Garden', 'portrait-music-garden', {shift:-1,compactDetails:true}],
 ].map(([id,name,art,options]) => ({
     id,name,product:'name_sticker',builtin:true,is_public:true,
     config:portraitStickerConfig('sticker-art/'+art+'.webp','Portrait School Labels',options)

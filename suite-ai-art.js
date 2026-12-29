@@ -43,6 +43,23 @@ const nsSuiteArt=(()=>{
         return data;
     }
 
+    async function previewImage(data) {
+        if (typeof data?.image!=='string'||!['image/jpeg','image/png'].includes(data.mime)) throw new Error('No usable image was returned.');
+        const blob=new Blob([Uint8Array.from(atob(data.image),char=>char.charCodeAt(0))],{type:data.mime});
+        const url=URL.createObjectURL(blob);
+        const image=new Image();
+        image.src=url;
+        try {await image.decode();} catch(error) {URL.revokeObjectURL(url);throw error;}
+        return {blob,url,image};
+    }
+
+    async function generatePortrait(prompt,provider) {
+        const data=await invoke({kind:'name_sticker',layout:'portrait_badge',prompt,provider});
+        const {url,image}=await previewImage(data);
+        try {return portraitBadgeArtwork(image);}
+        finally {URL.revokeObjectURL(url);}
+    }
+
     function open(kind,apply,actionLabel) {
         const preset=presets[kind];
         const dialog=document.createElement('dialog');
@@ -127,21 +144,18 @@ const nsSuiteArt=(()=>{
             const description=prompt.value.trim();
             try {
                 const portrait=kind==='name_sticker'&&layout.value==='portrait_badge';
-                const data=await invoke({kind,prompt:description,provider:provider.value,...(portrait?{layout:layout.value}:{})});
-                if (typeof data?.image!=='string'||!['image/jpeg','image/png'].includes(data.mime)) throw new Error('No usable image was returned.');
-                const blob=new Blob([Uint8Array.from(atob(data.image),char=>char.charCodeAt(0))],{type:data.mime});
-                const url=URL.createObjectURL(blob);
-                const image=new Image();
-                image.src=url;
-                try {await image.decode();} catch(error) {URL.revokeObjectURL(url);throw error;}
                 if (objectUrl) URL.revokeObjectURL(objectUrl);
-                objectUrl=url;
+                objectUrl=null;
+                result=null;
+                find('[data-ai-result]').hidden=true;
+                use.hidden=true;
                 if(portrait){
-                    result={...portraitBadgeArtwork(image),layout:'portrait_badge'};
-                    URL.revokeObjectURL(url);
-                    objectUrl=null;
+                    result={...await generatePortrait(description,provider.value),layout:'portrait_badge'};
                     preview.src=result.dataUrl;
                 }else{
+                    const data=await invoke({kind,prompt:description,provider:provider.value});
+                    const {blob,url,image}=await previewImage(data);
+                    objectUrl=url;
                     result={blob,width:image.naturalWidth,height:image.naturalHeight,dataUrl:'data:'+blob.type+';base64,'+data.image};
                     preview.src=url;
                 }
@@ -218,5 +232,6 @@ const nsSuiteArt=(()=>{
         },'Download image');
     }
 
-    return {open,openDownload,saveTemplate};
+    return {open,openDownload,saveTemplate,generatePortrait,
+        portraitStatus:()=>invoke({kind:'name_sticker',action:'status'})};
 })();
