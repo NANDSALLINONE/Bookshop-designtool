@@ -527,21 +527,62 @@ function fit(root) {
         resize(low);
     }
 }
+function stickerGrid(pw,ph,w,h,m,g) {
+    const across = (paper,sticker) => Math.floor((paper-2*m+g+1e-7)/(sticker+g));
+    return {cols:across(pw,w),rw:across(ph,h)};
+}
+function fitStickerGrid(pw,ph,w,h,m,g,count) {
+    const fixed=stickerGrid(pw,ph,w,h,m,g);
+    if (fixed.cols>0 && fixed.rw>0 && fixed.cols*fixed.rw>=count) return {...fixed,w,h};
+    let best=null;
+    for (let cols=1;cols<=count;cols++) {
+        const rw=Math.ceil(count/cols);
+        const scale=Math.min((pw-2*m-(cols-1)*g)/(cols*w),(ph-2*m-(rw-1)*g)/(rw*h));
+        if (scale>0 && (!best||scale>best.scale)) best={cols,rw,scale,w:w*scale,h:h*scale};
+    }
+    return best;
+}
+function useBestStickerOrientation() {
+    const [pw,ph]=paperSize('paper','ori');
+    const [w,h,m,g]=['sw','sh','mg','gp'].map(id=>+$(id).value);
+    if (![pw,ph,w,h,m,g].every(Number.isFinite)||Math.min(w,h,pw-2*m,ph-2*m)<=0||m<0||g<0) {
+        return nsNotify('Check the sticker size, paper, margin, and gap.');
+    }
+    const capacity=(width,height)=>{
+        const {cols,rw}=stickerGrid(width,height,w,h,m,g);
+        return cols*rw;
+    };
+    const current=capacity(pw,ph), alternate=capacity(ph,pw);
+    if (!current&&!alternate) return nsNotify('This sticker size does not fit in either orientation.');
+    if (alternate<=current) return nsNotify(`The current orientation already fits the most stickers at this size (${current} per page).`);
+    window.dispatchEvent(new Event('ns-edit-completed'));
+    $('ori').value=$('ori').value==='Landscape'?'Portrait':'Landscape';
+    $('fp').checked=false;
+    $('sticker-packing').value='margin';
+    gen();
+    window.dispatchEvent(new Event('ns-edit-completed'));
+    nsNotify(`${$('ori').value} fits ${alternate} stickers at the current size.`);
+}
 function buildSheet(box, o) {
     o = o || {};
     const [pw, ph] = o.paper || paperSize('paper', 'ori');
     const m = +$('mg').value, g = +$('gp').value, fp = o.fp ?? $('fp').checked;
     const [width,height] = o.size ?? [+$('sw').value,+$('sh').value];
-    const w = fp ? pw - 2 * m : width, h = fp ? ph - 2 * m : height;
-    const cols = Math.floor((pw - 2 * m + g) / (w + g)), rw = Math.floor((ph - 2 * m + g) / (h + g));
-    if (![pw, ph, w, h, m, g].every(Number.isFinite) || Math.min(pw, ph, w, h) <= 0 || m < 0 || g < 0 || cols < 1 || rw < 1) {
-        $('info').textContent='Error: Sticker bigger than paper'; $('info').classList.add('ns-busy-error');
+    const baseW = fp ? pw - 2 * m : width, baseH = fp ? ph - 2 * m : height;
+    const packing=!fp && mode==='name_sticker' && o.design==null ? $('sticker-packing').value : 'center';
+    const items = [];
+    function invalid(message) {
+        $('info').textContent=message;
+        $('info').classList.add('ns-busy-error');
         return null;
     }
-    $('info').classList.remove('ns-busy-error');
-    const per = cols * rw, items = [];
+    if (![pw,ph,baseW,baseH,m,g].every(Number.isFinite)||Math.min(pw-2*m,ph-2*m,baseW,baseH)<=0||m<0||g<0) {
+        return invalid('Check the sticker size, paper, margin, and gap.');
+    }
+    const fixed=stickerGrid(pw,ph,baseW,baseH,m,g);
+    if (packing!=='one' && (fixed.cols<1||fixed.rw<1)) return invalid('Sticker bigger than paper');
     if (o.sample) {
-        for (let i = 0; i < per; i++)
+        for (let i = 0; i < fixed.cols*fixed.rw; i++)
             items.push({ L: o.sample, d: o.design });
     }
     else
@@ -558,10 +599,18 @@ function buildSheet(box, o) {
             }))).filter(line => String(line.text ?? '').trim());
             if (L.length || designs.some(d => d.id===(o.design ?? r.d) &&
                 (d.config?.original || d.config?.fieldLayout || (mode==='cover' && d.product==='cover'))))
-                for (let i = 0; i < (r.q || 1); i++)
+                for (let i = 0, copies=Number(r.q)||1; Number.isFinite(copies)&&i < copies; i++)
                     items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row, schoolLabel });
         });
-    const ox = (pw - (cols * w + (cols - 1) * g)) / 2, oy = (ph - (rw * h + (rw - 1) * g)) / 2;
+    const grid=packing==='one'
+        ? fitStickerGrid(pw,ph,baseW,baseH,m,g,Math.max(1,items.length))
+        : {...fixed,w:baseW,h:baseH};
+    if (!grid) return invalid('The stickers cannot fit on one page with this margin and gap. Reduce either value or choose larger paper.');
+    $('info').classList.remove('ns-busy-error');
+    const {cols,rw,w,h,scale}=grid;
+    const per=cols*rw;
+    const ox = packing==='center' ? (pw - (cols * w + (cols - 1) * g)) / 2 : m;
+    const oy = packing==='center' ? (ph - (rw * h + (rw - 1) * g)) / 2 : m;
     box.innerHTML = '';
     let pg;
     items.forEach(({ L, d, style, row, schoolLabel }, i) => {
@@ -582,7 +631,7 @@ function buildSheet(box, o) {
         pg.appendChild(s);
     });
     fit(box);
-    return { pw, ph, cols, rw, count: items.length, pages: box.children.length };
+    return { pw, ph, cols, rw, w, h, scale, count: items.length, pages: box.children.length };
 }
 function pageStyle(pw, ph) {
     let st = document.getElementById('pgst');
@@ -602,7 +651,8 @@ function gen() {
         document.fonts.ready.then(() => fit($('pages')));
     }
     const unit = (mode === 'cover' ? 'cover' : 'sticker') + (r.count === 1 ? '' : 's');
-    $('info').textContent = `${r.count} ${unit} · ${r.cols}×${r.rw} per page · ${r.pages} page(s)`;
+    const fitted=r.scale<1?` · ${r.w.toFixed(2)} × ${r.h.toFixed(2)} mm fitted size`:'';
+    $('info').textContent = `${r.count} ${unit} · ${r.cols}×${r.rw} per page · ${r.pages} page(s)${fitted}`;
     return r.count > 0;
 }
 /* ---------- designs (admin) ---------- */

@@ -328,6 +328,28 @@
         }
         const paper = side.querySelector('.g');
         panes.Layout.prepend(paper);
+        if (kind === 'rows') {
+            const packingControls = element('div', 'property-fields');
+            const fullPage = paper.querySelector('#fp');
+            const label = element('label', '', 'Page packing');
+            const packing = element('select');
+            packing.id = 'sticker-packing';
+            packing.append(new Option('Keep size · center on page','center'),
+                new Option('Keep size · start at margins','margin'),
+                new Option('Fit all stickers on one page','one'));
+            label.append(packing);
+            packing.onchange = () => {
+                if (packing.value === 'one') fullPage.checked = false;
+                gen();
+            };
+            fullPage.addEventListener('change',() => {
+                if (fullPage.checked && packing.value === 'one') packing.value = 'center';
+            });
+            const orientation = button('Best orientation at current size',useBestStickerOrientation);
+            packingControls.append(label,orientation);
+            paper.after(packingControls);
+            window.addEventListener('ns-workspace',() => {packingControls.hidden=mode!=='name_sticker';});
+        }
         const measurements = kind === 'rows'
             ? {sw:'Sticker width',sh:'Sticker height',mg:'Margin',gp:'Gap'}
             : {smg:'Margin',sgp:'Horizontal gap',sgpy:'Vertical gap'};
@@ -384,7 +406,7 @@
     // Each product retains its draft while navigating. Saved projects use the same
     // existing JSON payload with optional V8 fields.
     const controls = {
-        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','ratioLock','catFilter','randomMode','dfl','dsel',...Object.keys(schoolLabelDefaults)],
+        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','sticker-packing','ratioLock','catFilter','randomMode','dfl','dsel',...Object.keys(schoolLabelDefaults)],
         shapeRows: shapePrintControls
     };
     function snapshot(kind) {
@@ -401,7 +423,7 @@
     }
     function restore(kind, state, preview, selection = -1) {
         const data = structuredClone(state);
-        if (kind === 'rows') data.controls = {...schoolLabelDefaults, ...data.controls};
+        if (kind === 'rows') data.controls = {...schoolLabelDefaults,'sticker-packing':'center',...data.controls};
         if (kind === 'rows') rows = data.rows;
         else shapeRows = data.rows;
         restoreTypography(kind,data.defaults,data.controls);
