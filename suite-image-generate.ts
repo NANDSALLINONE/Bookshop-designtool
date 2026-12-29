@@ -16,6 +16,19 @@ const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{...c
 const timeout=(ms=8000)=>({signal:AbortSignal.timeout(ms)});
 const env=(key:string)=>Deno.env.get(key)?.trim();
 
+function stickerReference(value:unknown) {
+    if (typeof value!=='string'||value.length>1400000||!value.startsWith('iVBORw0KGgo')) return null;
+    try {
+        const bytes=Uint8Array.from(atob(value),char=>char.charCodeAt(0));
+        if (bytes.length<33) return null;
+        const header=new DataView(bytes.buffer);
+        const width=header.getUint32(16),height=header.getUint32(20);
+        if (header.getUint32(4)!==0x0d0a1a0a||header.getUint32(8)!==13||header.getUint32(12)!==0x49484452||
+            width<1||height<1||width>=512||height>=512) return null;
+        return new Blob([bytes],{type:'image/png'});
+    } catch {return null;}
+}
+
 Deno.serve(async request=>{
     if (request.method==='OPTIONS') return new Response(null,{headers:cors});
     if (request.method!=='POST') return json({error:'Use POST.'},405);
@@ -67,6 +80,9 @@ Deno.serve(async request=>{
         if (grid&&provider!=='free') return json({error:'Subject sheets use the free image provider.'},400);
         if (provider==='free'&&!free) return json({error:'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.'},503);
         if (provider==='paid'&&!key) return json({error:'Paid generation is disabled.'},503);
+        const reference=!grid||data.referenceImage==null?null:stickerReference(data.referenceImage);
+        if (data.referenceImage!=null&&(!grid||!reference))
+            return json({error:'Choose a valid reference image for the subject sticker sheet.'},400);
         const prompt=typeof data.prompt==='string'?data.prompt.trim():'';
         const subjects: string[] = grid && Array.isArray(data.subjects)
             ? data.subjects.map((subject: unknown)=>typeof subject==='string'?subject.trim():'') : [];
@@ -89,7 +105,10 @@ Deno.serve(async request=>{
                 brief=gridSide===1 ? portraitSticker.brief
                     : `One contact sheet with exactly ${gridSide} columns and ${gridSide} rows of original chibi sticker scenes. Each equal cell contains one isolated cohesive group of a friendly character and subject-themed props with a curved, organic silhouette, like an individual die-cut sticker. Put each group on pure white and leave a clear white margin around every group. No square or rectangular frames, no full-bleed backgrounds, no divider lines and no objects crossing cells. Child-friendly storybook style. No text, letters, numbers, logos, watermarks, badges or nameplates.`;
             }
-            brief+=' Art style: '+(prompt||'colorful storybook')+'. Scenes in reading order, using the subject names only as visual themes: '+panels.join('; ')+'.';
+            if (reference) {
+                brief+=' Reference image (image 0): keep the same main character in every subject scene. Match the face, hair, outfit, palette, illustration style and the contour treatment. Vary the pose and add distinct props relevant to each subject. If the reference shows lettering, a nameplate or a badge, leave it out. Follow the contact-sheet layout above.';
+            }
+            brief+=' Art style: '+(prompt||(reference?'match the reference illustration':'colorful storybook'))+'. Scenes in reading order, using the subject names only as visual themes: '+panels.join('; ')+'.';
         } else {
             if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);
             brief=preset.brief+' Illustration request: '+prompt;
@@ -112,6 +131,7 @@ Deno.serve(async request=>{
             form.set('prompt',brief);
             form.set('width',String(width));
             form.set('height',String(height));
+            if (reference) form.set('input_image_0',reference,'reference.png');
             response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+cfAccount+'/ai/run/@cf/black-forest-labs/flux-2-klein-4b',{
                 method:'POST',headers:{Authorization:'Bearer '+cfToken},body:form,...timeout(95000)
             });

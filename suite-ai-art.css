@@ -21,6 +21,8 @@
 .portrait-subject {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;align-items:center;gap:8px}
 .portrait-sheet select {width:100%;min-width:0}
 .portrait-ai-topic {grid-column:1/-1;display:grid;gap:6px;min-width:0}
+.portrait-reference-preview {display:flex;align-items:center;gap:12px}
+.portrait-reference-preview img {width:84px;height:84px;max-height:none}
 @media(max-width:560px) {
     .portrait-sheet-details {grid-template-columns:1fr}
     .portrait-subject {grid-template-columns:minmax(0,1fr) auto}

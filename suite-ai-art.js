@@ -161,8 +161,28 @@ const nsSuiteArt=(()=>{
         finally {URL.revokeObjectURL(url);}
     }
 
-    async function generateSubjectSheet(subjects,prompt,orientation) {
-        const data=await invoke({kind:'name_sticker',layout:orientation==='landscape'?'landscape_grid':'portrait_grid',subjects,prompt,provider:'free'});
+    async function prepareSubjectReference(file) {
+        if (!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)
+            throw new Error('Choose a JPG, PNG or WebP image up to 10 MB.');
+        const url=URL.createObjectURL(file);
+        try {
+            const image=new Image();
+            image.src=url;
+            await image.decode().catch(()=>{throw new Error('The reference image could not be opened.');});
+            const scale=Math.min(1,500/Math.max(image.naturalWidth,image.naturalHeight));
+            const canvas=stickerCanvas(Math.max(1,Math.round(image.naturalWidth*scale)),Math.max(1,Math.round(image.naturalHeight*scale)));
+            const ctx=canvas.getContext('2d');
+            ctx.fillStyle='#fff';
+            ctx.fillRect(0,0,canvas.width,canvas.height);
+            ctx.drawImage(image,0,0,canvas.width,canvas.height);
+            return canvas.toDataURL('image/png');
+        } finally {URL.revokeObjectURL(url);}
+    }
+
+    async function generateSubjectSheet(subjects,prompt,orientation,referenceUrl) {
+        const body={kind:'name_sticker',layout:orientation==='landscape'?'landscape_grid':'portrait_grid',subjects,prompt,provider:'free'};
+        if (referenceUrl) body.referenceImage=referenceUrl.split(',')[1];
+        const data=await invoke(body);
         const side=Math.ceil(Math.sqrt(subjects.length));
         if(data?.gridSide!==side) throw new Error('The artwork service did not return the requested grid.');
         const {url,image}=await previewImage(data);
@@ -348,5 +368,5 @@ const nsSuiteArt=(()=>{
         },'Download image');
     }
 
-    return {open,openDownload,saveTemplate,generateSubjectSheet};
+    return {open,openDownload,saveTemplate,generateSubjectSheet,prepareSubjectReference};
 })();

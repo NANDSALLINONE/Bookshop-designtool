@@ -33,6 +33,16 @@ function openSubjectStickerSheet() {
             <label data-theme hidden>Shared AI art style (optional)
                 <input name="theme" maxlength="240" placeholder="Pastel storybook animals">
             </label>
+            <fieldset data-reference hidden>
+                <legend>Character reference (optional)</legend>
+                <label>Upload reference image <input name="reference" type="file" accept="image/jpeg,image/png,image/webp"></label>
+                <p>Used for all subjects set to AI artwork. Choose one image with the character and border style you want.</p>
+                <div class="portrait-reference-preview" data-reference-preview hidden>
+                    <img alt="Selected character reference">
+                    <button type="button" data-remove-reference>Remove reference</button>
+                </div>
+                <p data-reference-status aria-live="polite" hidden></p>
+            </fieldset>
             <p data-ai-note hidden>All AI designs on this sheet use one free image attempt. You can mix AI and ready-made artwork.</p>
             <p role="status" aria-live="polite"></p>
             <div class="suite-ai-art-actions">
@@ -45,6 +55,10 @@ function openSubjectStickerSheet() {
     const add = dialog.querySelector('[data-add]');
     const status = dialog.querySelector('[role=status]');
     const theme = form.elements.theme;
+    const referenceInput = form.elements.reference;
+    const referencePreview = dialog.querySelector('[data-reference-preview]');
+    const referencePicture = referencePreview.querySelector('img');
+    const referenceStatus = dialog.querySelector('[data-reference-status]');
     const format = form.elements.format;
     const currentDesign = designs.find(design=>design.id===first.d);
     if (currentDesign) format.value = stickerTemplateOrientation(currentDesign.config);
@@ -59,6 +73,46 @@ function openSubjectStickerSheet() {
     const selectedEncodings = new Map();
     let allFont = '';
     let busy = false;
+    let referenceUrl = '';
+    let referenceTicket = 0;
+    let preparingReference = false;
+
+    function showReference(message='') {
+        referencePreview.hidden = !referenceUrl;
+        if (referenceUrl) referencePicture.src = referenceUrl;
+        else referencePicture.removeAttribute('src');
+        referenceStatus.hidden = !message;
+        referenceStatus.textContent = message;
+    }
+
+    referenceInput.onchange = async () => {
+        const file = referenceInput.files[0];
+        if (!file) return;
+        const ticket = ++referenceTicket;
+        referenceUrl = '';
+        preparingReference = true;
+        showReference('Preparing reference image…');
+        try {
+            const url = await nsSuiteArt.prepareSubjectReference(file);
+            if (ticket !== referenceTicket) return;
+            referenceUrl = url;
+            showReference();
+        } catch (error) {
+            if (ticket !== referenceTicket) return;
+            referenceInput.value = '';
+            showReference(error.message);
+        } finally {
+            if (ticket === referenceTicket) preparingReference = false;
+        }
+    };
+    dialog.querySelector('[data-remove-reference]').onclick = () => {
+        ++referenceTicket;
+        preparingReference = false;
+        referenceInput.value = '';
+        referenceUrl = '';
+        showReference();
+        referenceInput.focus();
+    };
 
     function textFont(input, initial) {
         const select = document.createElement('select');
@@ -111,7 +165,7 @@ function openSubjectStickerSheet() {
             aiTopic.required = legacyAI;
         }
         add.disabled = subjects.length === maxSubjects;
-        dialog.querySelector('[data-theme]').hidden = dialog.querySelector('[data-ai-note]').hidden =
+        dialog.querySelector('[data-theme]').hidden = dialog.querySelector('[data-ai-note]').hidden = dialog.querySelector('[data-reference]').hidden =
             !subjects.some(entry => entry.artwork.value === 'ai');
     }
 
@@ -259,13 +313,19 @@ function openSubjectStickerSheet() {
             missingTopic.entry.aiTopic.focus();
             return;
         }
+        if (preparingReference && items.some(item => item.choice === 'ai')) {
+            status.textContent = 'Wait for the reference preview before creating the sheet.';
+            return;
+        }
+        const reference = referenceUrl;
         const reserved = new Set(items.filter(item => !['auto','ai'].includes(item.choice)).map(item => Number(item.choice)));
         const available = availableDesigns().filter(design => design.builtin && !reserved.has(design.id));
         for (const [index,item] of items.entries()) {
             item.number = index + 1;
             if (item.choice === 'ai') {
                 const cached = generated.get(item.entry);
-                if (cached?.topic === item.topic && cached.style === style && cached.orientation === orientation) item.art = cached.art;
+                if (cached?.topic === item.topic && cached.style === style && cached.orientation === orientation && cached.reference === reference)
+                    item.art = cached.art;
             } else {
                 item.id = item.choice === 'auto' ? available.shift()?.id : Number(item.choice);
             }
@@ -282,10 +342,10 @@ function openSubjectStickerSheet() {
             const pending = items.filter(item => item.choice === 'ai' && !item.art);
             if (pending.length) {
                 status.textContent = `Generating ${pending.length} subject ${pending.length===1?'design':'designs'} in one request…`;
-                const artwork = await nsSuiteArt.generateSubjectSheet(pending.map(item => item.topic),style,orientation);
+                const artwork = await nsSuiteArt.generateSubjectSheet(pending.map(item => item.topic),style,orientation,reference);
                 for (const [index,item] of pending.entries()) {
                     item.art = artwork[index];
-                    generated.set(item.entry,{topic:item.topic,style,orientation,art:item.art});
+                    generated.set(item.entry,{topic:item.topic,style,orientation,reference,art:item.art});
                 }
             }
             await saveAI(items.filter(item => item.choice === 'ai'),orientation);
