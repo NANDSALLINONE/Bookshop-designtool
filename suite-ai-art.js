@@ -7,7 +7,7 @@ const nsSuiteArt=(()=>{
         cover:{heading:'Generate cover page artwork',placeholder:'A science notebook cover with planets and stars in deep blue and gold',action:'Save and use template'}
     };
 
-    function portraitBadgeArtwork(image) {
+    function portraitBadgeArtwork(image, crop = {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}) {
         const canvas=document.createElement('canvas');
         canvas.width=960;
         canvas.height=1200;
@@ -20,16 +20,17 @@ const nsSuiteArt=(()=>{
         }
         ctx.fillStyle='#fff';
         ctx.fillRect(0,0,canvas.width,canvas.height);
-        const frame={x:32,y:28,width:896,height:843};
-        const scale=Math.max(frame.width/image.naturalWidth,frame.height/image.naturalHeight);
-        const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
+        const frame={x:32,y:28,width:896,height:784};
+        const scale=Math.min(crop.w/frame.width,crop.h/frame.height);
+        const width=frame.width*scale,height=frame.height*scale;
         ctx.save();
         plate(frame.x,frame.y,frame.width,frame.height,70);
         ctx.clip();
-        ctx.drawImage(image,frame.x+(frame.width-width)/2,frame.y+(frame.height-height)/2,width,height);
+        ctx.drawImage(image,crop.x+(crop.w-width)/2,crop.y+(crop.h-height)/2,width,height,
+            frame.x,frame.y,frame.width,frame.height);
         ctx.restore();
         plate(frame.x,frame.y,frame.width,frame.height,70,null,'#7f5399');
-        plate(88,838,784,252,45,'#f3e6fa','#7f5399');
+        plate(88,766,784,324,45,'#f3e6fa','#7f5399');
         plate(248,1057,464,101,44,'#cfaae9','#7f5399');
         return {dataUrl:canvas.toDataURL('image/jpeg',.94),width:canvas.width,height:canvas.height};
     }
@@ -58,6 +59,21 @@ const nsSuiteArt=(()=>{
         const {url,image}=await previewImage(data);
         try {return portraitBadgeArtwork(image);}
         finally {URL.revokeObjectURL(url);}
+    }
+
+    async function generatePortraitSheet(subjects,prompt) {
+        const data=await invoke({kind:'name_sticker',layout:'portrait_grid',subjects,prompt,provider:'free'});
+        const side=Math.ceil(Math.sqrt(subjects.length));
+        if(data?.gridSide!==side) throw new Error('The artwork service did not return the requested grid.');
+        const {url,image}=await previewImage(data);
+        try {
+            const w=image.naturalWidth/side,h=image.naturalHeight/side;
+            if(Math.min(w,h)<256||Math.abs(w/h-1)>.08) throw new Error('The returned artwork grid has an unexpected size.');
+            const inset=side===1?0:.025;
+            return subjects.map((_,index)=>portraitBadgeArtwork(image,{
+                x:(index%side+inset)*w,y:(Math.floor(index/side)+inset)*h,w:w*(1-2*inset),h:h*(1-2*inset)
+            }));
+        } finally {URL.revokeObjectURL(url);}
     }
 
     function open(kind,apply,actionLabel) {
@@ -212,7 +228,7 @@ const nsSuiteArt=(()=>{
         const account=me?.id;
         if (!account) throw new Error('Sign in again to save the artwork.');
         const cover=kind==='cover';
-        const config=kind==='name_sticker'&&art.layout==='portrait_badge'?portraitStickerConfig(art.dataUrl):{
+        const config=kind==='name_sticker'&&art.layout==='portrait_badge'?generatedPortraitStickerConfig(art.dataUrl):{
             category:'AI Artwork',bg:art.dataUrl,aspect:art.width/art.height,bw:0,
             al:cover?'center':'left',b1:'#ffffff',b2:'#ffffff'
         };
@@ -232,6 +248,5 @@ const nsSuiteArt=(()=>{
         },'Download image');
     }
 
-    return {open,openDownload,saveTemplate,generatePortrait,
-        portraitStatus:()=>invoke({kind:'name_sticker',action:'status'})};
+    return {open,openDownload,saveTemplate,generatePortraitSheet};
 })();

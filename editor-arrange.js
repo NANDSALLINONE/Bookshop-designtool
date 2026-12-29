@@ -77,6 +77,18 @@ window.attachCanvasArrangement = (editor, capture) => {
         schedule();
     }
     editor.disableArrangement = ()=>{if (enabled) setActive(false);};
+    editor.enableTextArrangement = (row,key) => {
+        setActive(true);
+        clearSelection();
+        const {page,index}=currentPage();
+        const sticker=page?.querySelector('.stk[data-row="'+row+'"]');
+        const line=[...(sticker?.querySelectorAll('.ln[data-text-layer]')||[])].find(node=>node.dataset.textLayer===key);
+        if (!line) return;
+        addSelection(identity(line,page),index);
+        line.tabIndex=0;
+        line.dataset.arrangeFocus='';
+        line.focus({preventScroll:true});
+    };
     function setActive(on) {
         enabled = on;
         toolbar.hidden = !on;
@@ -143,7 +155,8 @@ window.attachCanvasArrangement = (editor, capture) => {
         if (pageIndex!==-1 && index!==pageIndex) clearSelection();
         const nodes = page ? selectedNodes(page) : [];
         const count = nodes.length;
-        status.textContent = count ? `${count} selected` : shapes ? 'Select shapes on this page' : 'Select text lines in one design';
+        status.textContent = count ? (shapes?`${count} selected`:`${count} selected · Drag or use arrow keys`)
+            : shapes ? 'Select shapes on this page' : 'Select a text label and drag to move it';
         for (const control of actions) control.disabled = count<Number(control.dataset.minimum);
         clear.disabled = !count;
         if (!count) {
@@ -289,6 +302,33 @@ window.attachCanvasArrangement = (editor, capture) => {
         if (!enabled) return;
         if (event.key==='Escape') {
             setActive(false);
+            return;
+        }
+        const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+        if (direction && !shapes && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            const {page}=currentPage();
+            const nodes=page ? selectedNodes(page) : [];
+            if (!nodes.length) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const move=event.shiftKey?1:.25;
+            const map=pageMeasurement(page);
+            const items=nodes.map(node=>measureNode(node,map));
+            const delta={x:direction[0]*move,y:direction[1]*move};
+            if (items.some(b=>b.x+delta.x<b.left-.02||b.x+b.w+delta.x>b.right+.02||
+                b.y+delta.y<b.top-.02||b.y+b.h+delta.y>b.bottom+.02)) return;
+            const layer=candidate(event);
+            const focused=nodes.includes(layer)?nodes.indexOf(layer):-1;
+            save(items,items.map(()=>delta));
+            const nextPage=currentPage().page;
+            if (focused>=0 && nextPage) {
+                const next=selectedNodes(nextPage)[focused];
+                if (next) {
+                    next.tabIndex=0;
+                    next.dataset.arrangeFocus='';
+                    next.focus({preventScroll:true});
+                }
+            }
             return;
         }
         if (event.key!==' ' && event.key!=='Enter') return;

@@ -35,8 +35,9 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             control.dataset.layer = key;
             return control;
         }));
-        textTool.disabled = keyboardTool.disabled = templateTool.disabled = !row;
+        textTool.disabled = keyboardTool.disabled = templateTool.disabled = moveLabelTool.disabled = !row;
         portraitSheetTool.hidden = mode !== 'name_sticker';
+        moveLabelTool.hidden = mode !== 'name_sticker';
         updateLayerSelection();
         if (focusedLayer) layers.querySelector('[data-layer="' + focusedLayer + '"]')?.focus({preventScroll:true});
     }
@@ -68,7 +69,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         nsSuiteArt.open(product,art=>nsSuiteArt.saveTemplate(product,art));
     });
     const portraitSheetTool = button('Portrait subject sheet',() => openPortraitStickerSheet());
-    extraTools.append(keyboardTool, ideasTool, artTool, portraitSheetTool);
+    const moveLabelTool = button('Move text label',() => editor.enableTextArrangement?.(rowIndex(),activeLayer));
+    extraTools.append(keyboardTool, ideasTool, artTool, portraitSheetTool, moveLabelTool);
     toolBar.append(primaryTools, extraTools);
     work.prepend(toolBar);
 
@@ -199,7 +201,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         encoding.add(new Option('Legacy Sinhala', 'legacy'));
         encoding.value = initialEncoding;
         const font = element('select');
-        const multiline = key === 'sc' && !!schoolLabelSettings(row);
+        const multiline = Boolean(designs.find(design => design.id === row.d)?.config?.fieldLayout) ||
+            (key === 'sc' && !!schoolLabelSettings(row));
         const value = element(multiline ? 'textarea' : 'input');
         if (multiline) value.rows = 3;
         else value.type = 'text';
@@ -208,6 +211,14 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         value.spellcheck = false;
         const settings = element('div', 'studio-text-settings');
         settings.append(field('Text format', encoding), field('Font for this line', font));
+        const spacing = element('input');
+        spacing.type = 'number';
+        spacing.min = '75';
+        spacing.max = '180';
+        spacing.step = '1';
+        spacing.required = true;
+        spacing.value = row.style?.lineSpacing?.[key] ?? 100;
+        settings.append(field('Line spacing (%)', spacing));
         const help = element('p', 'studio-help');
         help.setAttribute('aria-live', 'polite');
         const keyboard = element('div', 'studio-keyboard');
@@ -259,7 +270,7 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             save.disabled = Boolean(problem);
         }
         function saveText() {
-            if (validation() || !rows.includes(row)) return;
+            if (validation() || !spacing.reportValidity() || !rows.includes(row)) return;
             capture();
             if (isExtra) {
                 row.extra[index] = {...existing, text:value.value};
@@ -268,6 +279,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
                 row[key] = value.value;
                 if (font.value !== initialFont) ((row.style ??= {}).lineFonts ??= {})[key] = font.value;
             }
+            if (+spacing.value !== 100) ((row.style ??= {}).lineSpacing ??= {})[key] = +spacing.value;
+            else if (row.style?.lineSpacing) delete row.style.lineSpacing[key];
             dialog.close();
             renderRows();
             gen();

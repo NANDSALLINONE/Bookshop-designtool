@@ -14,6 +14,21 @@ const nsIllustratedStickerTemplates = [
     }};
 });
 
+function isPortraitSticker(config) {
+    return config?.aspect === 60/75 && Boolean(config.fieldLayout?.sc && config.fieldLayout?.n && config.fieldLayout?.s);
+}
+
+// Limit the text to the nameplate on both new and previously saved portrait artwork.
+function portraitTextLayout(config) {
+    const fields=config.fieldLayout;
+    if (!isPortraitSticker(config)) return fields;
+    const name=fields.n, school=fields.sc, subject=fields.s;
+    const nameHeight=Math.min(name.h,school.y-name.y-.5);
+    const schoolHeight=Math.min(school.h,subject.y-school.y-2.3);
+    if (nameHeight<=0||schoolHeight<=0) return fields;
+    return {...fields,n:{...name,h:nameHeight},sc:{...school,h:schoolHeight}};
+}
+
 // Portrait artwork keeps the details above an independently sized subject badge.
 function portraitStickerConfig(bg, category = 'Portrait School Labels', {shift = 0, compactDetails = false, subjectColor} = {}) {
     return {
@@ -25,6 +40,15 @@ function portraitStickerConfig(bg, category = 'Portrait School Labels', {shift =
             s:{x:29,y:89+shift,w:42,h:7,size:14,format:{bold:true,...(subjectColor?{color:subjectColor}:{})}},
         }
     };
+}
+
+function generatedPortraitStickerConfig(bg) {
+    const config=portraitStickerConfig(bg);
+    // AI artwork has a taller nameplate with room for a wrapped school name.
+    Object.assign(config.fieldLayout.n,{y:67,h:9});
+    Object.assign(config.fieldLayout.c,{y:77,h:9});
+    Object.assign(config.fieldLayout.sc,{y:77,h:9.5});
+    return config;
 }
 
 nsIllustratedStickerTemplates.push(...[

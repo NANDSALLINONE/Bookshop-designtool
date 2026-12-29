@@ -36,7 +36,8 @@ Deno.serve(async request=>{
         const kind=data?.kind;
         if (typeof kind!=='string'||!Object.hasOwn(presets,kind)) return json({error:'Choose an image workspace.'},400);
         const layout=data.layout;
-        if (layout!=null&&(kind!=='name_sticker'||layout!=='portrait_badge'))
+        const grid=layout==='portrait_grid';
+        if (layout!=null&&(kind!=='name_sticker'||(!grid&&layout!=='portrait_badge')))
             return json({error:'Choose a supported sticker layout.'},400);
         const preset=layout==='portrait_badge'?portraitSticker:presets[kind as keyof typeof presets];
         const products=member.products?.length?member.products:['name_sticker'];
@@ -62,10 +63,32 @@ Deno.serve(async request=>{
         if (data.action==='status') return json({enabled:free,free,paid:Boolean(key),quota:await readQuota()});
         const provider=data.provider??'free';
         if (provider!=='free'&&provider!=='paid') return json({error:'Choose a supported image provider.'},400);
+        if (grid&&provider!=='free') return json({error:'Subject sheets use the free image provider.'},400);
         if (provider==='free'&&!free) return json({error:'Free generation needs a Cloudflare Workers AI Free account configured by your administrator.'},503);
         if (provider==='paid'&&!key) return json({error:'Paid generation is disabled.'},503);
         const prompt=typeof data.prompt==='string'?data.prompt.trim():'';
-        if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);
+        const subjects: string[] = grid && Array.isArray(data.subjects)
+            ? data.subjects.map((subject: unknown)=>typeof subject==='string'?subject.trim():'') : [];
+        let brief: string;
+        let gridSide=1;
+        if (grid) {
+            if (!subjects.length||subjects.length>9||subjects.some(subject=>!subject||subject.length>80)||prompt.length>240)
+                return json({error:'Enter one to nine subjects of up to 80 characters and an optional style of up to 240 characters.'},400);
+            gridSide=Math.ceil(Math.sqrt(subjects.length));
+            const positions=['top','middle','bottom'];
+            const columns=['left','center','right'];
+            const panels=Array.from({length:gridSide**2},(_,index)=>{
+                const row=Math.floor(index/gridSide),column=index%gridSide;
+                const position=gridSide===1?'Full image':positions[gridSide===2?row*2:row]+' '+columns[gridSide===2?column*2:column];
+                return position+': '+(subjects[index]?JSON.stringify(subjects[index]):'simple school supplies');
+            });
+            brief=gridSide===1 ? portraitSticker.brief
+                : `One square contact sheet containing exactly ${gridSide} columns and ${gridSide} rows of independent, full-bleed square storybook illustrations. Each cell is the same size. Tile from edge to edge with straight seams exactly on the grid. No outer frame, margins, gutters, shared background, or objects crossing seams. Keep each focal character inside the central 75% of its cell. Use a different scene and subject-specific props in each cell. Child-friendly school art. No printed text, letters, numbers, logos, watermarks, badges, or nameplates.`;
+            brief+=' Art style: '+(prompt||'colorful storybook')+'. Scenes in reading order, using the subject names only as visual themes: '+panels.join('; ')+'.';
+        } else {
+            if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);
+            brief=preset.brief+' Illustration request: '+prompt;
+        }
 
         const reserve=await quotaRequest('reserve_suite_image');
         if (!reserve.ok) return json({error:'The generation limit could not be checked. Try later.'},503);
@@ -77,10 +100,9 @@ Deno.serve(async request=>{
             return json({error,quota},429);
         }
 
-        const brief=preset.brief+' Illustration request: '+prompt;
         let response:Response;
         if (provider==='free') {
-            const [width,height]=preset.freeSize;
+            const [width,height]=grid ? (gridSide===1?[896,896]:[1536,1536]) : preset.freeSize;
             const form=new FormData();
             form.set('prompt',brief);
             form.set('width',String(width));
@@ -108,7 +130,7 @@ Deno.serve(async request=>{
         const mime=typeof image==='string'&&image.startsWith('/9j/')?'image/jpeg'
             :typeof image==='string'&&image.startsWith('iVBORw0KGgo')?'image/png':null;
         if (!mime||image.length>6000000) return json({error:'The provider did not return a usable image.'},502);
-        return json({image,mime});
+        return json({image,mime,...(grid?{gridSide}:{})});
     } catch {
         return json({error:'Image generation did not finish. Try again later.'},502);
     }

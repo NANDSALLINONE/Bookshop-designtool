@@ -306,7 +306,7 @@ function renderRows() {
             stickerLineKeys.map(key => {
                 const value = esc(r[key] ?? '');
                 const attributes = `data-text-layer="${key}" style="font-family:${esc(fontStack(stickerLineFont(r,key),!!schoolLabel))}" oninput="setStickerRowText(${i},'${key}',this.value)"`;
-                const control = schoolLabel && key === 'sc'
+                const control = key === 'sc' && (schoolLabel || designs.find(design=>design.id===r.d)?.config?.fieldLayout)
                     ? `<textarea ${attributes} rows="2" placeholder="Enter a school name or add a line break">\n${value}</textarea>`
                     : `<input ${attributes} value="${value}">`;
                 return `<td>${control}</td>`;
@@ -323,7 +323,7 @@ function addRow() {
 /* ---------- rendering ---------- */
 function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     const cfg = c || (schoolLabel ? {bw:.9,bs:'double'} : {});
-    const fieldLayout = cfg.fieldLayout;
+    const fieldLayout = portraitTextLayout(cfg);
     if (fieldLayout) schoolLabel = null;
     const layout=style?.layout||{};
     const safeArea=cfg.rect||cfg.textArea;
@@ -381,10 +381,13 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         d.className = 'ln';
         if (x?.key) d.dataset.textLayer = key;
         const offset = x?.arrangeOffset ?? layout.lineOffsets?.[x?.key];
-        if (Number.isFinite(offset?.x) && Number.isFinite(offset?.y)) {
+        const moved=Number.isFinite(offset?.x) && Number.isFinite(offset?.y);
+        if (moved && !fieldLayout?.[key]) {
             d.style.transform = `translate(${artwork.w*offset.x/100}mm,${artwork.h*offset.y/100}mm)`;
         }
         d.textContent = typeof x==='object'?x.text:x;
+        const spacing=style?.lineSpacing?.[key];
+        if (Number.isFinite(spacing)) d.dataset.lineSpacing = spacing;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
         d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), Boolean(schoolLabel || fieldLayout));
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
@@ -442,12 +445,15 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
             if (!box) {
                 box = document.createElement('div');
                 box.className = 'illustrated-sticker-field';
-                Object.assign(box.style, boxStyle(fieldLayout[slot]));
+                const base=fieldLayout[slot];
+                const position=layout.lineOffsets?.[slot];
+                Object.assign(box.style, boxStyle(Number.isFinite(position?.x)&&Number.isFinite(position?.y)
+                    ? {...base,x:base.x+position.x,y:base.y+position.y} : base));
                 fieldBoxes.set(slot, box);
                 t.appendChild(box);
             }
             d.style.textAlign = layout.align || d._nsFx?.align || 'center';
-            d.classList.toggle('illustrated-wrap', slot === 'n' || slot === 'sc');
+            d.classList.toggle('illustrated-wrap', slot === 'n' || slot === 'sc' || d.textContent.includes('\n'));
             box.appendChild(d);
         } else t.appendChild(d);
     });
@@ -469,7 +475,8 @@ function fit(root) {
         for (const cell of cells) {
             const css = getComputedStyle(cell);
             const font = `${css.fontStyle} ${css.fontWeight} 100px ${css.fontFamily}`;
-            const key = JSON.stringify([font,cell.textContent]);
+            const spacing=Number(line.dataset.lineSpacing)||100;
+            const key = JSON.stringify([font,cell.textContent,spacing]);
             if (!lineHeights.has(key)) {
                 // Fallback glyphs and combining marks can extend beyond the selected font's box.
                 ink.font = font;
@@ -478,7 +485,9 @@ function fit(root) {
                 const descent = glyphs.fontBoundingBoxDescent ?? 20;
                 const overhang = Math.max(0,glyphs.actualBoundingBoxAscent-ascent,glyphs.actualBoundingBoxDescent-descent);
                 // Leave room for baseline rounding at small sizes and different print resolutions.
-                lineHeights.set(key,Math.max(1.25,(ascent+descent+2*overhang)/100+.16));
+                const automatic=Math.max(1.25,(ascent+descent+2*overhang)/100+.16);
+                const inkHeight=(glyphs.actualBoundingBoxAscent+glyphs.actualBoundingBoxDescent)/100;
+                lineHeights.set(key,Math.max(inkHeight+.08,automatic*spacing/100));
             }
             cell.style.lineHeight = lineHeights.get(key);
         }
@@ -493,14 +502,19 @@ function fit(root) {
     });
     for (const text of root.querySelectorAll('.stk > .t:not(.illustrated-sticker-text),.illustrated-sticker-field')) {
         const lines = [...text.children];
-        if (text.scrollHeight<=text.clientHeight+1 &&
-            !lines.some(line=>line.scrollWidth>line.clientWidth+1)) continue;
+        const fixedField=text.classList.contains('illustrated-sticker-field');
+        const overflows = () => {
+            // Reserve room for glyph overhang and rounding when a preview is zoomed or exported.
+            const tooTall=fixedField
+                ? lines.reduce((height,line)=>height+line.getBoundingClientRect().height,0)>text.getBoundingClientRect().height*.94
+                : text.scrollHeight>text.clientHeight+1;
+            return tooTall||lines.some(line=>line.scrollWidth>line.clientWidth+1);
+        };
+        if (!overflows()) continue;
         const sizes = lines.map(line => parseFloat(line.style.fontSize));
         const resize = factor => lines.forEach((line, index) => {
             line.style.fontSize = Math.max(.5, sizes[index] * factor) + 'pt';
         });
-        const overflows = () => text.scrollHeight > text.clientHeight + 1 ||
-            lines.some(line => line.scrollWidth > line.clientWidth + 1);
         let low = 0, high = 1;
         for (let i = 0; i < 9; i++) {
             const middle = (low + high) / 2;

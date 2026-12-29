@@ -17,7 +17,7 @@ function openPortraitStickerSheet() {
                 <legend>Student details</legend>
                 <label>Name <input name="student" maxlength="160" required></label>
                 <label>Grade <input name="grade" maxlength="80"></label>
-                <label>School <input name="school" maxlength="160"></label>
+                <label>School <textarea name="school" maxlength="160" rows="2"></textarea></label>
             </fieldset>
             <fieldset>
                 <legend>Subjects and artwork</legend>
@@ -31,7 +31,7 @@ function openPortraitStickerSheet() {
             <label data-theme hidden>Shared AI art style (optional)
                 <input name="theme" maxlength="240" placeholder="Pastel storybook animals">
             </label>
-            <p data-ai-note hidden>Each AI design uses one attempt from the free image allowance. Mix AI and ready-made designs to fill a sheet.</p>
+            <p data-ai-note hidden>All AI designs on this sheet use one free image attempt. You can mix AI and ready-made artwork.</p>
             <p role="status" aria-live="polite"></p>
             <div class="suite-ai-art-actions">
                 <button type="button" data-close>Close</button>
@@ -117,7 +117,7 @@ function openPortraitStickerSheet() {
         const payload = items.map(item => ({
             name: item.subject.slice(0,48) + ' · Portrait ' + item.number,
             product: 'name_sticker',
-            config: portraitStickerConfig(item.art.dataUrl),
+            config: generatedPortraitStickerConfig(item.art.dataUrl),
             is_public: false,
             owner: me.id
         }));
@@ -150,10 +150,8 @@ function openPortraitStickerSheet() {
         for (const [index,item] of items.entries()) {
             item.number = index + 1;
             if (item.choice === 'ai') {
-                item.prompt = 'Create original school sticker artwork for the subject “' + item.subject + '”.' +
-                    (style ? ' Art style: ' + style : '');
                 const cached = generated.get(item.entry);
-                if (cached?.prompt === item.prompt) item.art = cached.art;
+                if (cached?.subject === item.subject && cached.style === style) item.art = cached.art;
             } else {
                 item.id = item.choice === 'auto' ? available.shift()?.id : Number(item.choice);
             }
@@ -169,17 +167,11 @@ function openPortraitStickerSheet() {
 
             const pending = items.filter(item => item.choice === 'ai' && !item.art);
             if (pending.length) {
-                status.textContent = 'Checking the free AI allowance…';
-                const service = await nsSuiteArt.portraitStatus();
-                if (!service?.free) throw new Error('Free AI is unavailable. Choose ready-made designs for those subjects.');
-                if (!service.quota) throw new Error('Could not check AI attempts. Try again or choose ready-made designs.');
-                const remaining = Math.min(service.quota.accountRemaining,service.quota.sharedRemaining);
-                if (pending.length > remaining) throw new Error(`AI attempts left: ${remaining}. You selected ${pending.length} new AI designs. Choose ready-made artwork for some subjects.`);
+                status.textContent = `Generating ${pending.length} subject ${pending.length===1?'design':'designs'} in one request…`;
+                const artwork = await nsSuiteArt.generatePortraitSheet(pending.map(item => item.subject),style);
                 for (const [index,item] of pending.entries()) {
-                    status.textContent = `Generating artwork for ${item.subject} (${index+1} of ${pending.length})…`;
-                    try {item.art = await nsSuiteArt.generatePortrait(item.prompt,'free');}
-                    catch (error) {throw new Error(`${item.subject} — ${error.message} Completed designs are ready to reuse in this dialog.`);}
-                    generated.set(item.entry,{prompt:item.prompt,art:item.art});
+                    item.art = artwork[index];
+                    generated.set(item.entry,{subject:item.subject,style,art:item.art});
                 }
             }
             await saveAI(items.filter(item => item.choice === 'ai'));
