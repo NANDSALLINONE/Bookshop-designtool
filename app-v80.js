@@ -236,6 +236,24 @@ function restoreTypography(kind, saved, controls = {}) {
     }
 }
 /* ---------- rows ---------- */
+const sinhalaText = /\p{Script=Sinhala}/u;
+function stickerLegacyProfile(name) {
+    const face = fonts.find(font=>font.name===name && font.kind==='legacy');
+    return face ? nsSinhalaLegacy.encodingFor({...face,...fontMetadata(face)}) : '';
+}
+function renderStickerText(node,text,family,localFonts) {
+    node.textContent = text;
+    if (!sinhalaText.test(text) || !fonts.some(font=>font.name===family && font.kind==='legacy')) return;
+    const codec = fontLoadErrors.has(family) ? '' : stickerLegacyProfile(family);
+    const parts = text.split(/([\p{Script=Sinhala}\u200C\u200D]+(?:[.,!?;:'’–-]+(?=[\s\p{Script=Sinhala}]|$))?)/u);
+    node.replaceChildren(...parts.filter(Boolean).map(part=>{
+        const span = document.createElement('span');
+        const encoded = sinhalaText.test(part) ? nsSinhalaLegacy.toLegacy(part,codec) : '';
+        span.textContent = encoded || part;
+        if (!encoded) span.style.fontFamily = fontStack('Arial',localFonts);
+        return span;
+    }));
+}
 function stickerLineFont(row, key) {
     const group = key === 'n' ? 'f1' : 'f2';
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
@@ -404,11 +422,13 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         if (moved && !fieldLayout?.[key]) {
             d.style.transform = `translate(${artwork.w*offset.x/100}mm,${artwork.h*offset.y/100}mm)`;
         }
-        d.textContent = typeof x==='object'?x.text:x;
+        const text = String((typeof x==='object'?x.text:x) ?? '');
         const spacing=style?.lineSpacing?.[key];
         if (Number.isFinite(spacing)) d.dataset.lineSpacing = spacing;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
-        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), Boolean(schoolLabel || fieldLayout));
+        const family = x?.font || (isName ? fa : fb);
+        const localFonts = Boolean(schoolLabel || fieldLayout);
+        d.style.fontFamily = fontStack(family,localFonts);
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
         if (!label) {
             if (stickerLineKeys.includes(key)) {
@@ -422,7 +442,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         if (schoolLabel) {
             const value = document.createElement('span');
             value.className = 'school-sticker-value';
-            value.textContent = x.text;
+            value.textContent = text;
             d.style.textAlign = 'left';
             d.style.whiteSpace = 'pre-wrap';
             d.style.lineHeight = '1.25';
@@ -449,13 +469,17 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                     node.style.fontSize = size / rowSize + 'em';
                     if (format.font) node.style.fontFamily = fontStack(format.font,true);
                 }
+                renderStickerText(caption,label,captionStyle.font || family,true);
+                renderStickerText(value,text,valueStyle.font || family,true);
                 d.replaceChildren(caption, separator, value);
             } else {
                 d.classList.add('school-sticker-extra');
+                renderStickerText(value,text,family,true);
                 d.replaceChildren(value);
             }
             d.dataset.fitSize = d.style.fontSize;
         } else {
+            renderStickerText(d,text,family,localFonts);
             d.dataset.stickerSize = d.style.fontSize;
         }
         if (fieldLayout) {

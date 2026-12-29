@@ -192,7 +192,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         const existing = isExtra && stored && typeof stored === 'object' ? stored : {text:stored ?? ''};
         const initial = String(isExtra ? existing.text ?? '' : row[key] ?? '');
         const inherited = isExtra ? row.style?.f2 || defaults.rows.f2 || $('f2').value : stickerLineFont(row, key);
-        const initialFont = existing.font || inherited;
+        const usesSchoolFields = !isExtra && Boolean(schoolLabelSettings(row));
+        const initialFont = (usesSchoolFields ? schoolFieldStyle(row.style,key,'value').font : existing.font) || inherited;
         const catalog = new Map([...BASE, ...fonts.map(font => [font.name, font.kind])]);
         const initialEncoding = catalog.get(initialFont) === 'legacy' ? 'legacy' : 'unicode';
         const {dialog, actions} = makeDialog(layer[1]);
@@ -234,10 +235,20 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         keyboard.id = 'studio-sinhala-keys';
         toggle.setAttribute('aria-controls', keyboard.id);
         toggle.setAttribute('aria-expanded', String(showKeyboard));
+        const conversionTools = element('div','studio-keys studio-key-actions');
+        const toLegacy = button('Convert to legacy text',()=>convert('legacy'));
+        const toUnicode = button('Convert to Unicode text',()=>convert('unicode'));
+        const preview = element('div','studio-help');
+        preview.setAttribute('aria-label','Text preview in selected font');
+        preview.style.cssText = 'border:1px solid var(--bd);border-radius:6px;padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:18px';
+        conversionTools.append(toLegacy,toUnicode);
         const save = button('Apply text & font', saveText, 'p');
         actions.append(button('Cancel', () => dialog.close()), save);
-        dialog.append(settings, field('Text', value), help, toggle, keyboard, actions);
+        dialog.append(settings, field('Text', value), conversionTools, preview, help, toggle, keyboard, actions);
         const pickedFont = { [initialEncoding]:initialFont };
+        let rawCodec = initialEncoding==='legacy' && !sinhalaText.test(initial) ? stickerLegacyProfile(initialFont) : '';
+        let lastFont = initialFont;
+        let message = '';
         let shifted = false;
         let moreKeysOpen = false;
         const characterCache = new Map();
@@ -254,21 +265,72 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             if ([...font.options].some(option => option.value === preferred)) font.value = preferred;
             updateKeyboard();
         }
+        function convert(target) {
+            message = '';
+            if (target==='legacy') {
+                const codec = stickerLegacyProfile(font.value);
+                const converted = nsSinhalaLegacy.toLegacy(value.value,codec);
+                if (converted) {
+                    value.value = converted;
+                    rawCodec = codec;
+                    message = 'Converted to legacy text. Switch to Unicode to convert it back.';
+                } else message = 'This selection could not be converted as one legacy string. Keep the Unicode text to preserve mixed or unsupported characters.';
+            } else {
+                const decoded = nsSinhalaLegacy.toUnicode(value.value,rawCodec || stickerLegacyProfile(lastFont));
+                if (decoded) {
+                    value.value = decoded;
+                    rawCodec = '';
+                    encoding.value = 'unicode';
+                    loadFonts();
+                    lastFont = font.value;
+                    message = 'Converted to Unicode text.';
+                } else message = 'This legacy mapping could not be detected or decoded. The original text was kept.';
+            }
+            validate();
+        }
+        function switchFont() {
+            const nextCodec = encoding.value==='legacy' ? stickerLegacyProfile(font.value) : '';
+            if (value.value && !sinhalaText.test(value.value) && rawCodec && nextCodec!==rawCodec) {
+                const decoded = nsSinhalaLegacy.toUnicode(value.value,rawCodec);
+                if (decoded) {
+                    value.value = decoded;
+                    rawCodec = '';
+                    message = nextCodec ? 'Converted from the previous legacy font for this preview.' : 'Converted to Unicode text.';
+                } else message = 'Could not convert the existing legacy text. Choose its original font or replace the text.';
+            }
+            lastFont = font.value;
+            validate();
+        }
         function validation() {
             if (!font.value) return 'Upload a working legacy font in Fonts, then return to this line.';
-            if (encoding.value === 'legacy' && /[\u0D80-\u0DFF]/u.test(value.value)) {
-                return 'Use the legacy keys or paste text already encoded for this font. Unicode letters require Unicode format.';
+            if (rawCodec && value.value && !sinhalaText.test(value.value) &&
+                (encoding.value!=='legacy' || stickerLegacyProfile(font.value)!==rawCodec)) {
+                return 'This text is still encoded for the previous legacy font. Restore that font or replace the text.';
             }
-            if (initial && value.value === initial && initialEncoding === 'legacy' && encoding.value === 'unicode') {
-                return 'Replace the existing legacy text with Unicode text before applying.';
+            if (initial && value.value===initial && initialEncoding==='legacy' && !rawCodec &&
+                !sinhalaText.test(value.value) && font.value!==initialFont) {
+                return 'The original legacy mapping was not identified. Keep its original font or replace the text.';
             }
             return '';
         }
         function validate() {
             const problem = validation();
-            help.textContent = problem || (encoding.value === 'legacy'
-                ? 'Choose the font used for the original text. Open More characters for extra keys in this font.'
-                : 'Type or paste Unicode and English. On the keyboard, add vowel signs after the consonant.');
+            const unicode = sinhalaText.test(value.value);
+            const legacy = encoding.value==='legacy';
+            const codec = stickerLegacyProfile(font.value);
+            preview.style.fontFamily = fontStack(font.value,true);
+            renderStickerText(preview,value.value,font.value,true);
+            preview.hidden = !value.value;
+            value.style.fontFamily = fontStack(legacy && unicode ? 'Noto Sans Sinhala' : font.value,true);
+            toLegacy.disabled = !legacy || !unicode || !nsSinhalaLegacy.canEncode(codec);
+            toUnicode.disabled = unicode || !value.value || !(rawCodec || (legacy && codec));
+            help.textContent = problem || message || (legacy && unicode
+                ? nsSinhalaLegacy.canEncode(codec)
+                    ? 'The preview converts supported Sinhala automatically. Applying keeps your Unicode text editable.'
+                    : 'A reverse mapping is unavailable for this font. Unicode text stays in a Sinhala Unicode font.'
+                : legacy
+                    ? 'Use the legacy keys or convert back to Unicode. Type Sinhala Unicode directly for an automatic legacy preview.'
+                    : 'Type or paste Unicode and English. Choose Legacy Sinhala to preview your text in a legacy font.');
             save.disabled = Boolean(problem);
         }
         function saveText() {
@@ -279,7 +341,11 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
                 if (font.value !== initialFont) row.extra[index].font = font.value;
             } else {
                 row[key] = value.value;
-                if (font.value !== initialFont) ((row.style ??= {}).lineFonts ??= {})[key] = font.value;
+                if (font.value !== initialFont) {
+                    const style = row.style ??= {};
+                    if (usesSchoolFields) (((style.schoolFieldStyles ??= {})[key] ??= {}).value ??= {}).font = font.value;
+                    else (style.lineFonts ??= {})[key] = font.value;
+                }
             }
             if (+spacing.value !== 100) ((row.style ??= {}).lineSpacing ??= {})[key] = +spacing.value;
             else if (row.style?.lineSpacing) delete row.style.lineSpacing[key];
@@ -295,7 +361,14 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             let start = value.selectionStart;
             const end = value.selectionEnd;
             if (remove && start === end && start > 0) start -= [...value.value.slice(0, start)].at(-1).length;
+            if (encoding.value==='legacy' && sinhalaText.test(value.value) && !remove && text.trim()) {
+                message = 'Convert the Unicode text first to append legacy keyboard characters, or keep typing Unicode.';
+                validate();
+                return;
+            }
             value.setRangeText(text, start, end, 'end');
+            if (sinhalaText.test(value.value) || !value.value) rawCodec = '';
+            else if (encoding.value==='legacy') rawCodec = stickerLegacyProfile(font.value);
             value.focus({preventScroll:true});
             validate();
         }
@@ -414,12 +487,23 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
             if (legacy) keyboard.append(extraLegacyKeys(fontFamily));
             validate();
         }
-        encoding.addEventListener('change', loadFonts);
+        encoding.addEventListener('change', () => {
+            message = '';
+            loadFonts();
+            switchFont();
+        });
         font.addEventListener('change', () => {
             pickedFont[encoding.value] = font.value;
+            message = '';
+            switchFont();
             updateKeyboard();
         });
-        value.addEventListener('input', validate);
+        value.addEventListener('input', () => {
+            message = '';
+            if (!value.value || sinhalaText.test(value.value)) rawCodec = '';
+            else if (encoding.value==='legacy' && !rawCodec) rawCodec = stickerLegacyProfile(font.value);
+            validate();
+        });
         value.addEventListener('keydown', event => {
             if (event.key === 'Enter' && !event.isComposing && (!multiline || event.ctrlKey || event.metaKey)) {
                 event.preventDefault();

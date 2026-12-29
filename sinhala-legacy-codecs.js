@@ -10,7 +10,8 @@
  * sinhala-unicode-converter, revision d0693f710e87ae7fde5ed40819edfd8fdff3bd0d,
  * by Janaka Chathuranga. Original translator developed by UCSC LTRL (2011).
  * https://github.com/Open-SL/sinhala-unicode-converter
- * MIT as declared in the upstream package metadata.
+ * MIT as declared in the upstream package metadata. Reverse DL Manel and
+ * Kaputa rules are in sinhala-legacy-encode.js.
  *
  * MIT License
  * 
@@ -2057,6 +2058,38 @@ const nsSinhalaLegacy = (() => {
         return text
     }
 
+    // Build a reverse lookup only from keys that decode to the expected glyph.
+    // This keeps duplicate keyboard mappings deterministic and handles composed vowels.
+    const fmGlyphs = new Map();
+    for (const key of [...KEYS,...Object.keys(CONSONANTS).map(key=>'`'+key),
+        ...['wd','we','wE','W!','RD','ta','ft','T!','Ta']]) {
+        const glyph = fmToUnicode(key);
+        if (!glyph || /[-]/u.test(glyph)) continue;
+        if (!fmGlyphs.has(glyph) || key.length<fmGlyphs.get(glyph).length) fmGlyphs.set(glyph,key);
+    }
+    const fmVowels = new Map([
+        ['ෙ',['f','']],['ේ',['f','a']],['ෛ',['ff','']],['ො',['f','d']],['ෝ',['f','da']],['ෞ',['f','!']]
+    ]);
+    const fmCluster = new RegExp('('+CLUSTER+')(['+SIGNS+']*)([ංඃ]*)','g');
+    function unicodeToFm(text) {
+        return text.split(/([\p{Script=Sinhala}‍]+)/u).map((part,index)=>{
+            if (!(index%2)) return [...part].map(char=>fmGlyphs.get(char) ?? char).join('');
+            return part.replace(fmCluster,(_,letters,signs,marks)=>{
+                const combined = letters+signs;
+                if (fmGlyphs.has(combined))
+                    return fmGlyphs.get(combined)+[...marks].map(mark=>fmGlyphs.get(mark) ?? mark).join('');
+                const repaya = letters.startsWith('ර'+JOIN) && letters.length>3;
+                const base = repaya ? letters.slice(3) : letters;
+                const keys = base.split(JOIN).map((letter,i)=>{
+                    const glyph = i && (letter==='ය' || letter==='ර') ? JOIN+letter : letter;
+                    return fmGlyphs.get(glyph) ?? ((i ? 'a' : '')+(fmGlyphs.get(letter) ?? letter));
+                }).join('');
+                const [before,after] = fmVowels.get(signs) || ['', [...signs].map(sign=>fmGlyphs.get(sign) ?? sign).join('')];
+                return before+keys+after+(repaya?'_':'')+[...marks].map(mark=>fmGlyphs.get(mark) ?? mark).join('');
+            }).replace(/[අ-ඖංඃ]/g,letter=>fmGlyphs.get(letter) ?? letter);
+        }).join('');
+    }
+
     const profiles = [
         ['fm','FM Abhaya / FM family',fmToUnicode,/\bfm(?=[a-z]|\b)|\babhay?a\b/i],
         ['dl','DL Manel',dlManelToUnicode,/\bdl[\s_-]*manel|\bmanel\b/i],
@@ -2070,7 +2103,7 @@ const nsSinhalaLegacy = (() => {
         if (!font) return '';
         const filename = (font.url || '').split(/[?#]/)[0].split('/').pop();
         // Uploaded filenames use underscores and may prefix the name with a timestamp.
-        const description = (font.name + ' ' + filename).replaceAll('_',' ');
+        const description = (font.name + ' ' + (font.english || '') + ' ' + filename).replaceAll('_',' ');
         return profiles.find(([, , , match]) => match.test(description))?.[0] || '';
     }
 
@@ -2082,5 +2115,19 @@ const nsSinhalaLegacy = (() => {
         return hasSinhala.test(output) && !/NaN|[\uE000-\uF8FF]/u.test(output) ? output : '';
     }
 
-    return {encodingFor,toUnicode,options:profiles.map(([key,label]) => [key,label])};
+    const encoders = {fm:unicodeToFm,...nsLegacyEncodeTables};
+    const converted = new Map();
+    function toLegacy(text, encoding) {
+        const input = text.normalize('NFC');
+        if (!hasSinhala.test(input) || !Object.hasOwn(encoders,encoding)) return '';
+        const key = encoding+'\n'+input;
+        if (converted.has(key)) return converted.get(key);
+        const output = encoders[encoding](input);
+        const valid = !hasSinhala.test(output) && toUnicode(output,encoding)===input ? output : '';
+        if (converted.size>=512) converted.delete(converted.keys().next().value);
+        converted.set(key,valid);
+        return valid;
+    }
+
+    return {encodingFor,toUnicode,toLegacy,canEncode:encoding=>Object.hasOwn(encoders,encoding),options:profiles.map(([key,label]) => [key,label])};
 })();
