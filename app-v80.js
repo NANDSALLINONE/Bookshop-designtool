@@ -323,7 +323,9 @@ function addRow() {
 /* ---------- rendering ---------- */
 function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     const cfg = c || (schoolLabel ? {bw:.9,bs:'double'} : {});
-    const fieldLayout = portraitTextLayout(cfg);
+    const centerSchool=isPortraitSticker(cfg)&&!lines.some((line,index)=>
+        (line?.key??stickerLineKeys[index])==='c'&&String(line?.text??line??'').trim());
+    const fieldLayout = portraitTextLayout(cfg,centerSchool);
     if (fieldLayout) schoolLabel = null;
     const layout=style?.layout||{};
     const safeArea=cfg.rect||cfg.textArea;
@@ -452,7 +454,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                 fieldBoxes.set(slot, box);
                 t.appendChild(box);
             }
-            d.style.textAlign = layout.align || d._nsFx?.align || 'center';
+            d.style.textAlign = centerSchool && key === 'sc' ? 'center' : layout.align || d._nsFx?.align || 'center';
             d.classList.toggle('illustrated-wrap', slot === 'n' || slot === 'sc' || d.textContent.includes('\n'));
             box.appendChild(d);
         } else t.appendChild(d);

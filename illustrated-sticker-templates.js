@@ -19,14 +19,15 @@ function isPortraitSticker(config) {
 }
 
 // Limit the text to the nameplate on both new and previously saved portrait artwork.
-function portraitTextLayout(config) {
+function portraitTextLayout(config, centerSchool) {
     const fields=config.fieldLayout;
     if (!isPortraitSticker(config)) return fields;
     const name=fields.n, school=fields.sc, subject=fields.s;
     const nameHeight=Math.min(name.h,school.y-name.y-.5);
     const schoolHeight=Math.min(school.h,subject.y-school.y-2.3);
     if (nameHeight<=0||schoolHeight<=0) return fields;
-    return {...fields,n:{...name,h:nameHeight},sc:{...school,h:schoolHeight}};
+    const schoolBox=centerSchool?{x:(100-name.w)/2,w:name.w}:{};
+    return {...fields,n:{...name,h:nameHeight},sc:{...school,...schoolBox,h:schoolHeight}};
 }
 
 // Portrait artwork keeps the details above an independently sized subject badge.
