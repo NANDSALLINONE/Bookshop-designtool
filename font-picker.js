@@ -1,6 +1,6 @@
 (() => {
     'use strict';
-    const selector = 'select.fs, #cvfont, #paperFont, #school-format-font, select[data-line-font], select[data-font-picker]';
+    const selector = 'select.fs, #cvfont, #paperFont, #school-format-font, select[data-line-font], select[data-text-font], select[data-all-fonts], select[data-font-picker]';
     const catalog = new Map();
     const controls = new WeakMap();
     let active;
