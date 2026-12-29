@@ -101,8 +101,17 @@ dialog :is(p,h2){margin-bottom:12px}
     <div class="work">
       <div id="ribbon" class="toolbar" aria-label="Text formatting">
         <button onclick="cmd('undo')">Undo</button><button onclick="cmd('redo')">Redo</button>
-        <select aria-label="Font" onchange="cmd('fontName',this.value)"><option>Arial</option><option>Times New Roman</option><option>LocalSi</option><option>FMEmanee</option><option>FMAbhaya</option><option>Georgia</option></select>
-        <select aria-label="Font size" onchange="sizeText(this.value)"><option>12</option><option>10</option><option>11</option><option>14</option><option>16</option><option>18</option><option>22</option><option>26</option><option>32</option></select>
+        <select id="paperFont" aria-label="Font">
+          <option value="" disabled selected>Font</option>
+          <option>Arial</option><option>Times New Roman</option><option>Georgia</option><option>Segoe UI</option>
+          <option value="LocalSi">Noto Sans Sinhala (built-in)</option><option>Iskoola Pota</option><option>Nirmala UI</option>
+          <option>FMEmanee</option><option>FMAbhaya</option>
+        </select>
+        <select id="paperSize" aria-label="Font size">
+          <option value="" disabled selected>Size (pt)</option>
+          <option>8</option><option>9</option><option>10</option><option>11</option><option>12</option><option>14</option>
+          <option>16</option><option>18</option><option>20</option><option>22</option><option>26</option><option>32</option><option>36</option><option>48</option>
+        </select>
         <button aria-label="Bold" onclick="cmd('bold')"><b>B</b></button><button aria-label="Italic" onclick="cmd('italic')"><i>I</i></button>
         <button aria-label="Underline" onclick="cmd('underline')"><u>U</u></button><input type="color" onchange="cmd('foreColor',this.value)" aria-label="Text colour">
         <button onclick="cmd('justifyLeft')">Left</button><button onclick="cmd('justifyCenter')">Centre</button><button onclick="cmd('justifyRight')">Right</button>
@@ -201,6 +210,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 </script>
 <script>
 let current,range,chosen,dirty=false;
+let pendingTextSize;
 const grid=(n,m,fields=[])=>'<table>'+Array.from({length:n},(_,i)=>'<tr>'+Array.from({length:m},(_,j)=>'<td>'+(fields[i*m+j]||'&nbsp;')+'</td>').join('')+'</tr>').join('')+'</table><div><br></div>';
 function start(){return [`<div style="text-align:center"><b style="font-size:19pt">SCHOOL NAME</b><div>Tel: ________________</div><b>ENGLISH LANGUAGE PAPER</b></div><hr><p>Grade: ____________<span style="float:right">Duration: ______________</span></p>${grid(2,2,['Name:','Index No.:','Class:','Date:'])}<b>Instructions:</b> Answer all questions. Write your answers in the spaces provided.<div><br></div>`,`<div style="text-align:center"><h2>දහම් පාසලේ නම</h2><b>අවසන් වාර පරීක්ෂණය - 2026</b></div><hr>නම ...................................................   ශ්‍රේණිය ..............<p>ප්‍රශ්න සියල්ලටම පිළිතුරු සපයන්න.</p><div><br></div>`,'<br>'][tpl.selectedIndex]}
 function fresh(){
@@ -219,10 +229,20 @@ function page(html='<br>',placed=[]){
     for(const picture of placed)restorePicture(article,picture);
     paintMarks();pick(null);
     content.onfocus=()=>{
-        if(current!==content)pick(null);
+        if(current!==content){range=null;pendingTextSize=null;pick(null);}
         current=content;check();
     };
-    content.oninput=changePaper;
+    content.oninput=()=>{
+        if(pendingTextSize?.page===content){
+            const {size,existing}=pendingTextSize;
+            if(applyPointSize(content,size,existing))pendingTextSize=null;
+        }
+        changePaper();
+    };
+    content.onpointerdown=()=>{pendingTextSize=null;};
+    content.onfocusout=event=>{
+        if(ribbon.contains(event.relatedTarget))rememberPaperSelection();
+    };
     content.onpaste=event=>{
         event.preventDefault();
         const files=[...event.clipboardData.files];
@@ -235,6 +255,7 @@ function page(html='<br>',placed=[]){
     changePaper();
 }
 function place(target){
+    pendingTextSize=null;
     current=target.closest('section');
     current.focus({preventScroll:true});
     range=document.createRange();
@@ -243,11 +264,14 @@ function place(target){
     getSelection().removeAllRanges();
     getSelection().addRange(range);
 }
-document.onselectionchange=()=>{
+function rememberPaperSelection(){
     const selection=getSelection();
-    if(current&&selection.rangeCount&&current.contains(selection.anchorNode)&&current.contains(selection.focusNode))
+    if(current?.isConnected&&selection.rangeCount&&current.contains(selection.anchorNode)&&current.contains(selection.focusNode))
         range=selection.getRangeAt(0).cloneRange();
-};
+}
+document.addEventListener('selectionchange',()=>{
+    if(document.activeElement===current)rememberPaperSelection();
+});
 function check(){
     desk.className=foot.value.toLowerCase();
     desk.style.setProperty('--frame',frame.value==='None'?'none':(frame.value==='Double'?4:1)+'px '+frame.value+' #172944');
@@ -275,18 +299,117 @@ function drop(){
     article.remove();
     paintMarks();pick(null);place(next.firstElementChild);next.scrollIntoView({block:'start'});changePaper();
 }
+ribbon.addEventListener('pointerdown',()=>{
+    if(document.activeElement===current)rememberPaperSelection();
+},true);
 ribbon.onmousedown=event=>{if(event.target.closest('button'))event.preventDefault();};
 function cmd(command,value){
+    if(!current?.isConnected)return false;
+    if(document.activeElement===current)rememberPaperSelection();
     const saved=range;
     current.focus({preventScroll:true});
-    if(saved&&current.contains(saved.startContainer)){
+    if(saved&&current.contains(saved.startContainer)&&current.contains(saved.endContainer)){
         getSelection().removeAllRanges();
         getSelection().addRange(saved);
     }
-    document.execCommand(command,false,value);
-    changePaper();
+    const applied=document.execCommand(command,false,value);
+    rememberPaperSelection();
+    if(applied)changePaper();
+    return applied;
 }
-function sizeText(v){cmd('fontSize',7);current.querySelectorAll('font[size="7"]').forEach(x=>{x.removeAttribute('size');x.style.fontSize=v+'pt'})}
+function applyPointSize(content,size,existing,selected){
+    let changed=false;
+    for(const marker of content.querySelectorAll('font[size="7"]')){
+        if(existing.has(marker)&&(!selected||!selected.intersectsNode(marker)))continue;
+        if(existing.has(marker)){
+            const bounds=document.createRange();
+            bounds.selectNodeContents(marker);
+            if(selected.compareBoundaryPoints(Range.START_TO_START,bounds)>0||
+                selected.compareBoundaryPoints(Range.END_TO_END,bounds)<0)continue;
+        }
+        marker.removeAttribute('size');
+        marker.style.fontSize=size+'pt';
+        changed=true;
+    }
+    return changed;
+}
+function styleInlineSize(selection,size){
+    const fragment=selection.cloneContents();
+    if(fragment.querySelector('div,p,table,tbody,tr,td,th,ul,ol,li,h1,h2,h3,h4,h5,h6,blockquote'))return false;
+    const walker=document.createTreeWalker(fragment,NodeFilter.SHOW_TEXT);
+    const textNodes=[];
+    while(walker.nextNode())textNodes.push(walker.currentNode);
+    if(!textNodes.length)return false;
+    const prefix=document.createRange();
+    prefix.selectNodeContents(current);
+    prefix.setEnd(selection.startContainer,selection.startOffset);
+    const start=prefix.toString().length;
+    const end=start+selection.toString().length;
+    for(const text of textNodes){
+        const span=document.createElement('span');
+        span.style.fontSize=size+'pt';
+        text.replaceWith(span);
+        span.append(text);
+    }
+    const wrapper=document.createElement('div');
+    let styled=fragment;
+    let ancestor=selection.commonAncestorContainer;
+    if(ancestor.nodeType!==Node.ELEMENT_NODE)ancestor=ancestor.parentElement;
+    for(;ancestor&&/^(SPAN|FONT|B|I|U|STRONG|EM|S|SUP|SUB)$/.test(ancestor.tagName);ancestor=ancestor.parentElement){
+        const inline=ancestor.cloneNode(false);
+        inline.append(styled);
+        styled=inline;
+    }
+    wrapper.append(styled);
+    // Insert as one editing command so the browser can undo and redo the exact size.
+    if(!cmd('insertHTML',wrapper.innerHTML))return false;
+    const visible=document.createTreeWalker(current,NodeFilter.SHOW_TEXT);
+    const restored=document.createRange();
+    let offset=0,started=false;
+    while(visible.nextNode()){
+        const text=visible.currentNode;
+        const next=offset+text.length;
+        if(!started&&start<next){restored.setStart(text,start-offset);started=true;}
+        if(started&&end<=next){
+            restored.setEnd(text,end-offset);
+            const active=getSelection();
+            active.removeAllRanges();active.addRange(restored);
+            rememberPaperSelection();
+            break;
+        }
+        offset=next;
+    }
+    return true;
+}
+function sizeText(value){
+    const size=Number(value);
+    if(!current?.isConnected||!Number.isFinite(size)||size<8||size>48)return;
+    pendingTextSize=null;
+    if(document.activeElement===current)rememberPaperSelection();
+    if(range&&!range.collapsed&&current.contains(range.startContainer)&&current.contains(range.endContainer)&&styleInlineSize(range,size))return;
+    const existing=new Set(current.querySelectorAll('font[size="7"]'));
+    if(!cmd('fontSize',7))return;
+    if(range&&!range.collapsed){
+        applyPointSize(current,size,existing,range);
+        changePaper();
+    }else pendingTextSize={page:current,size,existing};
+}
+paperFont.onchange=()=>{
+    const family=paperFont.value;
+    if(family)cmd('fontName',`${JSON.stringify(family)}, LocalSi, sans-serif`);
+    paperFont.selectedIndex=0;
+};
+paperSize.onchange=()=>{
+    if(paperSize.value)sizeText(paperSize.value);
+    paperSize.selectedIndex=0;
+};
+function addSuiteFonts(entries){
+    for(const {name,face} of entries||[]){
+        if(!face||[...paperFont.options].some(option=>option.value===name))continue;
+        document.fonts.add(face);
+        paperFont.add(new Option(name,name));
+    }
+}
 function insert(h){cmd('insertHTML',h)}
 function question(){let d=document.createElement('div');d.className='q';d.innerHTML='<br>';current.append(d);place(d);changePaper()}
 function lines(){for(let i=0;i<Math.min(25,+count.value);i++){let d=document.createElement('div');d.style.cssText='border-bottom:1px dotted;height:9mm';d.innerHTML='<br>';current.append(d)}current.insertAdjacentHTML('beforeend','<div><br></div>');place(current.lastChild);changePaper()}
@@ -788,7 +911,8 @@ fitPage.onclick=()=>{autoZoom=true;updateZoom();};
 zoomPage.oninput=()=>{autoZoom=false;updateZoom();};
 new ResizeObserver(updateZoom).observe(desk);
 
-function showPaperTool(view){
+function showPaperTool(view,suiteFonts){
+    addSuiteFonts(suiteFonts);
     if(parent!==window){
         const theme=parent.getComputedStyle(parent.document.documentElement);
         for(const key of ['--bg','--card','--tx','--bd','--ac','--tl','--muted','--subtle']){

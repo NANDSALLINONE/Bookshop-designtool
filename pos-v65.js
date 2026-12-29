@@ -623,10 +623,15 @@ let resumeDesign, resumePOS, resumeTool;
 const lastView={};
 const resumeKey='ns-suite-resume:';
 let paperFrame,paperRoute;
+function paperStudioFonts() {
+ return fonts.filter(font=>!fontLoadErrors.has(font.name)).map(({name})=>({
+  name,face:[...document.fonts].find(face=>face.status==='loaded'&&face.family.replace(/^["']|["']$/g,'')===name)
+ }));
+}
 function openPaperStudio(view) {
  paperRoute=view;
  if(!paperFrame) {
-  const source=new URL('Paper-Studio.html?v=picture-workspace1',location.href);
+  const source=new URL('Paper-Studio.html?v=selected-text1',location.href);
   const status=node('p','Loading Paper Studio…');
   status.setAttribute('role','status');
   const fallback=node('a','Open Paper Studio directly');
@@ -636,7 +641,7 @@ function openPaperStudio(view) {
   paperFrame.addEventListener('load',()=>{
    if(paperFrame.contentWindow?.nsPaperStudio) {
     status.hidden=true;
-    paperFrame.contentWindow.nsPaperStudio.show(paperRoute);
+    paperFrame.contentWindow.nsPaperStudio.show(paperRoute,paperStudioFonts());
    } else {
     status.textContent='Paper Studio could not load in this workspace.';
     fallback.hidden=false;
@@ -646,7 +651,7 @@ function openPaperStudio(view) {
   paperStudio.append(status,fallback,paperFrame);
  }
  paperFrame.title=view==='ocr'?'Image to text':'Paper Studio';
- paperFrame.contentWindow?.nsPaperStudio?.show(view);
+ paperFrame.contentWindow?.nsPaperStudio?.show(view,paperStudioFonts());
 }
 function rememberWorkspace(kind,view) {
  if(!me?.id||lastView[kind]===view)return;
