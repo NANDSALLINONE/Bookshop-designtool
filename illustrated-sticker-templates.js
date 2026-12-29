@@ -19,10 +19,26 @@ function isPortraitSticker(config) {
 }
 
 // Limit the text to the nameplate on both new and previously saved portrait artwork.
-function portraitTextLayout(config, centerSchool) {
+function portraitTextLayout(config, centerSchool, stacked, visibleFields) {
     const fields=config.fieldLayout;
     if (!isPortraitSticker(config)) return fields;
     const name=fields.n, school=fields.sc, subject=fields.s;
+    if (stacked || config.stackedPortrait) {
+        const result={...fields};
+        const keys=['n','sc','c'].filter(key=>fields[key]&&visibleFields.has(key));
+        const weights={n:1.15,sc:1.15,c:.8};
+        const gap=.35;
+        let y=name.y-.4;
+        const height=subject.y-1.2-y-gap*(keys.length-1);
+        if (!keys.length||height<=0) return result;
+        const total=keys.reduce((sum,key)=>sum+weights[key],0);
+        for (const key of keys) {
+            const h=height*weights[key]/total;
+            result[key]={...fields[key],x:(100-name.w)/2,y,w:name.w,h};
+            y+=h+gap;
+        }
+        return result;
+    }
     const nameHeight=Math.min(name.h,school.y-name.y-.5);
     const schoolHeight=Math.min(school.h,subject.y-school.y-2.3);
     if (nameHeight<=0||schoolHeight<=0) return fields;
@@ -45,10 +61,9 @@ function portraitStickerConfig(bg, category = 'Portrait School Labels', {shift =
 
 function generatedPortraitStickerConfig(bg) {
     const config=portraitStickerConfig(bg);
-    // AI artwork has a taller nameplate with room for a wrapped school name.
-    Object.assign(config.fieldLayout.n,{y:67,h:9});
-    Object.assign(config.fieldLayout.c,{y:77,h:9});
-    Object.assign(config.fieldLayout.sc,{y:77,h:9.5});
+    config.stackedPortrait=true;
+    Object.assign(config.fieldLayout.n,{y:71});
+    Object.assign(config.fieldLayout.s,{y:89.4,h:6.9});
     return config;
 }
 

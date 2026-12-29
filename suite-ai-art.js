@@ -7,38 +7,131 @@ const nsSuiteArt=(()=>{
         cover:{heading:'Generate cover page artwork',placeholder:'A science notebook cover with planets and stars in deep blue and gold',action:'Save and use template'}
     };
 
-    function badgeArtwork(image, crop = {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}, orientation = 'portrait') {
-        const landscape=orientation==='landscape';
+    function stickerCanvas(width,height) {
         const canvas=document.createElement('canvas');
-        canvas.width=landscape?1200:960;
-        canvas.height=landscape?600:1200;
-        const ctx=canvas.getContext('2d');
-        function plate(x,y,width,height,radius,fill,border) {
-            ctx.beginPath();
-            ctx.roundRect(x,y,width,height,radius);
-            if(fill){ctx.fillStyle=fill;ctx.fill();}
-            if(border){ctx.strokeStyle=border;ctx.lineWidth=8;ctx.stroke();}
+        canvas.width=width;
+        canvas.height=height;
+        return canvas;
+    }
+
+    function plate(ctx,x,y,width,height,radius,fill,border) {
+        ctx.beginPath();
+        ctx.roundRect(x,y,width,height,radius);
+        if(fill){ctx.fillStyle=fill;ctx.fill();}
+        if(border){ctx.strokeStyle=border;ctx.lineWidth=8;ctx.stroke();}
+    }
+
+    function portraitCutout(image,crop) {
+        const ratio=Math.min(1,768/Math.max(crop.w,crop.h));
+        const w=Math.round(crop.w*ratio),h=Math.round(crop.h*ratio);
+        const cutout=stickerCanvas(w,h);
+        const ctx=cutout.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(image,crop.x,crop.y,crop.w,crop.h,0,0,w,h);
+        const raster=ctx.getImageData(0,0,w,h);
+        const pixels=raster.data;
+        const visited=new Uint8Array(w*h);
+        const pending=new Uint32Array(w*h);
+        let count=0;
+        function visit(i) {
+            if(visited[i]) return;
+            visited[i]=1;
+            const p=i*4;
+            if(pixels[p+3]>8&&Math.min(pixels[p],pixels[p+1],pixels[p+2])<229) return;
+            pixels[p+3]=0;
+            pending[count++]=i;
         }
+        for(let x=0;x<w;x++){visit(x);visit((h-1)*w+x);}
+        for(let y=1;y<h-1;y++){visit(y*w);visit(y*w+w-1);}
+        let clearEdges=0;
+        for(let i=0;i<count;i++){
+            const p=pending[i],x=p%w,y=Math.floor(p/w);
+            if(x===0||x===w-1||y===0||y===h-1) clearEdges++;
+            if(x>0)visit(p-1);
+            if(x<w-1)visit(p+1);
+            if(y>0)visit(p-w);
+            if(y<h-1)visit(p+w);
+        }
+        let left=w,top=h,right=0,bottom=0;
+        if (count>w*h*.04&&count<w*h*.92&&clearEdges>(w+h-2)*1.5) {
+            for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+                if(pixels[(y*w+x)*4+3]<24)continue;
+                left=Math.min(left,x);right=Math.max(right,x);
+                top=Math.min(top,y);bottom=Math.max(bottom,y);
+            }
+            if(right>left&&bottom>top){
+                ctx.putImageData(raster,0,0);
+                return {cutout,left,top,width:right-left+1,height:bottom-top+1};
+            }
+        }
+        // Full-bleed provider results still get a curved sticker edge.
+        ctx.save();
+        ctx.scale(w,h);
+        ctx.globalCompositeOperation='destination-in';
+        ctx.beginPath();
+        ctx.moveTo(.12,.94);
+        ctx.bezierCurveTo(.02,.89,0,.77,.07,.69);
+        ctx.bezierCurveTo(-.02,.60,.01,.47,.10,.42);
+        ctx.bezierCurveTo(.04,.31,.12,.21,.22,.19);
+        ctx.bezierCurveTo(.28,-.01,.52,-.03,.61,.07);
+        ctx.bezierCurveTo(.74,.02,.88,.11,.88,.24);
+        ctx.bezierCurveTo(.99,.27,1.02,.42,.94,.50);
+        ctx.bezierCurveTo(1.03,.58,1,.7,.93,.75);
+        ctx.bezierCurveTo(1.01,.86,.94,.96,.86,.98);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        return {cutout,left:0,top:0,width:w,height:h};
+    }
+
+    function silhouette(layer, radius, color) {
+        const mask=stickerCanvas(layer.width,layer.height);
+        const ctx=mask.getContext('2d');
+        ctx.drawImage(layer,0,0);
+        for (let i=0;i<24;i++) {
+            const angle=i*Math.PI/12;
+            ctx.drawImage(layer,radius*Math.cos(angle),radius*Math.sin(angle));
+        }
+        ctx.globalCompositeOperation='source-in';
+        ctx.fillStyle=color;
+        ctx.fillRect(0,0,mask.width,mask.height);
+        return mask;
+    }
+
+    function portraitBadgeArtwork(image,crop) {
+        const canvas=stickerCanvas(960,1200);
+        const layer=stickerCanvas(canvas.width,canvas.height);
+        const art=layer.getContext('2d');
+        const {cutout,left,top,width,height}=portraitCutout(image,crop);
+        const scale=Math.min(902/width,843/height);
+        art.drawImage(cutout,left,top,width,height,(960-width*scale)/2,873-height*scale,width*scale,height*scale);
+        plate(art,90,821,780,273,57,'#f0d8f5','#936798');
+        plate(art,248,1059,464,100,44,'#cd9add','#936798');
+        const ctx=canvas.getContext('2d');
+        ctx.drawImage(silhouette(layer,22,'#a18da6'),0,0);
+        ctx.drawImage(silhouette(layer,19,'#fff'),0,0);
+        ctx.drawImage(layer,0,0);
+        return {dataUrl:canvas.toDataURL('image/webp',.94),width:canvas.width,height:canvas.height};
+    }
+
+    function badgeArtwork(image, crop = {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}, orientation = 'portrait') {
+        if (orientation==='portrait') return portraitBadgeArtwork(image,crop);
+        const canvas=stickerCanvas(1200,600);
+        const ctx=canvas.getContext('2d');
         ctx.fillStyle='#fff';
         ctx.fillRect(0,0,canvas.width,canvas.height);
-        if (landscape) plate(12,12,1176,576,45,'#f3e6fa','#7f5399');
-        const frame=landscape?{x:621,y:28,width:551,height:544}:{x:32,y:28,width:896,height:784};
+        plate(ctx,12,12,1176,576,45,'#f3e6fa','#7f5399');
+        const frame={x:621,y:28,width:551,height:544};
         const scale=Math.min(crop.w/frame.width,crop.h/frame.height);
         const width=frame.width*scale,height=frame.height*scale;
         ctx.save();
-        plate(frame.x,frame.y,frame.width,frame.height,70);
+        plate(ctx,frame.x,frame.y,frame.width,frame.height,70);
         ctx.clip();
         ctx.drawImage(image,crop.x+(crop.w-width)/2,crop.y+(crop.h-height)/2,width,height,
             frame.x,frame.y,frame.width,frame.height);
         ctx.restore();
-        plate(frame.x,frame.y,frame.width,frame.height,70,null,'#7f5399');
-        if (landscape) {
-            plate(32,26,578,421,33,'#fffaff',null);
-            plate(56,447,522,113,38,'#cfaae9','#7f5399');
-        } else {
-            plate(88,766,784,324,45,'#f3e6fa','#7f5399');
-            plate(248,1057,464,101,44,'#cfaae9','#7f5399');
-        }
+        plate(ctx,frame.x,frame.y,frame.width,frame.height,70,null,'#7f5399');
+        plate(ctx,32,26,578,421,33,'#fffaff',null);
+        plate(ctx,56,447,522,113,38,'#cfaae9','#7f5399');
         return {dataUrl:canvas.toDataURL('image/jpeg',.94),width:canvas.width,height:canvas.height};
     }
 

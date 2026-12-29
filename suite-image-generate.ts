@@ -10,7 +10,7 @@ const presets={
 } as const;
 const portraitSticker={
     freeSize:[896,832],size:'1024x1024',
-    brief:'One original child-friendly storybook sticker illustration for a school name label. Fill a near-square composition with a friendly character and decorative details, keeping faces and key objects within the central 80%. Make the illustration continuous to its edges. Do not add text, letters, digits, logos, watermarks, labels, badges, or nameplates.'
+    brief:'One original child-friendly chibi storybook character scene for a die-cut school sticker. Create a single clustered vignette with the character, subject-themed props, and a few decorative flowers, stars, or foliage tucked around the edges. The silhouette should follow the character and decorations, with a broad base that can meet a nameplate. Isolate it on a flat pure white background with a clear margin on every side. No square or rectangular frame, no full-bleed backdrop, no card, no shadows outside the silhouette. Do not add text, letters, digits, logos, watermarks, labels, badges, or nameplates.'
 } as const;
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{...cors,'Cache-Control':'no-store'}});
 const timeout=(ms=8000)=>({signal:AbortSignal.timeout(ms)});
@@ -83,9 +83,12 @@ Deno.serve(async request=>{
                 const position=gridSide===1?'Full image':positions[gridSide===2?row*2:row]+' '+columns[gridSide===2?column*2:column];
                 return position+': '+(subjects[index]?JSON.stringify(subjects[index]):'simple school supplies');
             });
-            brief=gridSide===1 ? portraitSticker.brief
-                : `One square contact sheet containing exactly ${gridSide} columns and ${gridSide} rows of independent, full-bleed square storybook illustrations. Each cell is the same size. Tile from edge to edge with straight seams exactly on the grid. No outer frame, margins, gutters, shared background, or objects crossing seams. Keep each focal character inside the central 75% of its cell. Use a different scene and subject-specific props in each cell. Child-friendly school art. No printed text, letters, numbers, logos, watermarks, badges, or nameplates.`;
-            if (landscapeGrid) brief+=' Each square illustration will be placed in the artwork panel on the right of a wide landscape school label. Compose each scene as standalone art, using the square for the illustration without reserving space for type.';
+            if (landscapeGrid) {
+                brief=`One square contact sheet containing exactly ${gridSide} columns and ${gridSide} rows of independent, full-bleed square storybook illustrations. Each cell is the same size. Tile edge to edge with no shared backgrounds or objects crossing seams. Each square illustration will be placed in the artwork panel on the right of a wide landscape school label. No printed text, logos, watermarks or nameplates.`;
+            } else {
+                brief=gridSide===1 ? portraitSticker.brief
+                    : `One contact sheet with exactly ${gridSide} columns and ${gridSide} rows of original chibi sticker scenes. Each equal cell contains one isolated cohesive group of a friendly character and subject-themed props with a curved, organic silhouette, like an individual die-cut sticker. Put each group on pure white and leave a clear white margin around every group. No square or rectangular frames, no full-bleed backgrounds, no divider lines and no objects crossing cells. Child-friendly storybook style. No text, letters, numbers, logos, watermarks, badges or nameplates.`;
+            }
             brief+=' Art style: '+(prompt||'colorful storybook')+'. Scenes in reading order, using the subject names only as visual themes: '+panels.join('; ')+'.';
         } else {
             if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);

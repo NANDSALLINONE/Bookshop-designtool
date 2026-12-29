@@ -293,7 +293,7 @@ function openSubjectStickerSheet() {
             window.dispatchEvent(new Event('ns-edit-completed'));
             const state = nsStudioProjectState.snapshot('name_sticker');
             state.rows = items.map(item => ({...student,s:item.subject,d:item.id,q:1,
-                style:{lineFonts:{...sharedFonts,s:item.font}}}));
+                style:{lineFonts:{...sharedFonts,s:item.font},...(orientation==='portrait'?{stackedPortrait:true}:{})}}));
             const [sw,sh] = orientation==='portrait'?['60','75']:['90','45'];
             Object.assign(state.controls,{paper:'210,297',ori:'Portrait',sw,sh,mg:'8',gp:'3',fp:false,ratioLock:true});
             nsStudioProjectState.restore('name_sticker',state,true);

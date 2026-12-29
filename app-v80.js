@@ -322,9 +322,12 @@ function addRow() {
 /* ---------- rendering ---------- */
 function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     const cfg = c || (schoolLabel ? {bw:.9,bs:'double'} : {});
-    const centerSchool=isPortraitSticker(cfg)&&!lines.some((line,index)=>
-        (line?.key??stickerLineKeys[index])==='c'&&String(line?.text??line??'').trim());
-    const fieldLayout = portraitTextLayout(cfg,centerSchool);
+    const portrait=isPortraitSticker(cfg);
+    const visibleFields=portrait ? new Set(lines.flatMap((line,index)=>
+        String(line?.text??line??'').trim()?[line?.key??stickerLineKeys[index]]:[])) : null;
+    const stacked=portrait&&(cfg.stackedPortrait||style?.stackedPortrait);
+    const centerSchool=portrait&&!visibleFields.has('c');
+    const fieldLayout = portraitTextLayout(cfg,centerSchool,stacked,visibleFields);
     if (fieldLayout) schoolLabel = null;
     const layout=style?.layout||{};
     const safeArea=cfg.rect||cfg.textArea;
@@ -453,7 +456,7 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
                 fieldBoxes.set(slot, box);
                 t.appendChild(box);
             }
-            d.style.textAlign = centerSchool && key === 'sc' ? 'center' : layout.align || d._nsFx?.align || 'center';
+            d.style.textAlign = stacked || (centerSchool && key === 'sc') ? 'center' : layout.align || d._nsFx?.align || 'center';
             d.classList.toggle('illustrated-wrap', slot === 'n' || slot === 'sc' || d.textContent.includes('\n'));
             box.appendChild(d);
         } else t.appendChild(d);
@@ -675,10 +678,11 @@ $('im').onchange = (e) => {
     };
     r.readAsDataURL(f);
 };
-let artAspect=null, artFieldLayout=null, artDefaultSize=null;
+let artAspect=null, artFieldLayout=null, artDefaultSize=null, artStackedPortrait=false;
 const dcfg = () => ({
     ...($('dp').value === 'name_sticker' && artFieldLayout ? {fieldLayout:artFieldLayout} : {}),
     ...($('dp').value === 'name_sticker' && artDefaultSize ? {defaultSize:artDefaultSize} : {}),
+    ...($('dp').value === 'name_sticker' && artStackedPortrait ? {stackedPortrait:true} : {}),
     original: $('artOriginal').checked, aspect: artAspect, rect: $('artRect').checked ? Object.fromEntries(['x','y','w','h','color','border','stroke','radius'].map(k=>[k,['color','stroke'].includes(k)?$('art_'+k).value:Number($('art_'+k).value)])) : null,
     b1: $('b1').value, b2: $('b2').value, bc: $('bc').value, bw: +$('bw').value, bs: $('bs').value,
     br: +$('br').value, al: $('al').value, is: $('is').value, iz: +$('iz').value, img: $('fullbg').checked ? null : img, bg: $('fullbg').checked ? img : null, category: $('categoryName').value.trim() || 'Uncategorized',
@@ -1198,7 +1202,7 @@ function editD(id) {
         return;
     const c = d.config;
     editId = d.builtin ? null : id;
-    artAspect=c.aspect||null; artFieldLayout=c.fieldLayout||null; artDefaultSize=templateStickerSize(c); $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
+    artAspect=c.aspect||null; artFieldLayout=c.fieldLayout||null; artDefaultSize=templateStickerSize(c); artStackedPortrait=!!c.stackedPortrait; $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
     img = c.bg || c.img || null; $('fullbg').checked=!!c.bg; $('categoryName').value=c.category||'';
     $('dn').value = d.name;
     $('dp').value = d.product || 'name_sticker';
@@ -1219,7 +1223,7 @@ function editD(id) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function resetD() {
-    editId = null; artAspect=null; artFieldLayout=null; artDefaultSize=null; $('artOriginal').checked=false; $('artRect').checked=false;
+    editId = null; artAspect=null; artFieldLayout=null; artDefaultSize=null; artStackedPortrait=false; $('artOriginal').checked=false; $('artRect').checked=false;
     img = null; $('fullbg').checked=false; $('categoryName').value='';
     $('dn').value = '';
     $('im').value = '';
