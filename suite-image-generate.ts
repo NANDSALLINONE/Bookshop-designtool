@@ -8,6 +8,10 @@ const presets={
     name_sticker:{freeSize:[1024,512],size:'1536x768',brief:'A wide 2:1 printable school name-sticker background. Keep the left two-thirds pale, quiet and uncluttered for editable dark text. Place the main illustration toward the right edge. Do not include any text, letters, logos or watermarks.'},
     cover:{freeSize:[768,1088],size:'1088x1536',brief:'A portrait A4-style printable school notebook front-cover background. Add attractive artwork around the edges, leaving a light and uncluttered writable panel across the middle. Do not include any text, letters, logos or watermarks.'}
 } as const;
+const portraitSticker={
+    freeSize:[896,832],size:'1024x1024',
+    brief:'One original child-friendly storybook sticker illustration for a school name label. Fill a near-square composition with a friendly character and decorative details, keeping faces and key objects within the central 80%. Make the illustration continuous to its edges. Do not add text, letters, digits, logos, watermarks, labels, badges, or nameplates.'
+} as const;
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers:{...cors,'Cache-Control':'no-store'}});
 const timeout=(ms=8000)=>({signal:AbortSignal.timeout(ms)});
 const env=(key:string)=>Deno.env.get(key)?.trim();
@@ -31,7 +35,10 @@ Deno.serve(async request=>{
         const data=await request.json().catch(()=>null);
         const kind=data?.kind;
         if (typeof kind!=='string'||!Object.hasOwn(presets,kind)) return json({error:'Choose an image workspace.'},400);
-        const preset=presets[kind as keyof typeof presets];
+        const layout=data.layout;
+        if (layout!=null&&(kind!=='name_sticker'||layout!=='portrait_badge'))
+            return json({error:'Choose a supported sticker layout.'},400);
+        const preset=layout==='portrait_badge'?portraitSticker:presets[kind as keyof typeof presets];
         const products=member.products?.length?member.products:['name_sticker'];
         if (kind!=='education'&&member.role!=='admin'&&!products.includes(kind)) return json({error:'This workspace is unavailable to your account.'},403);
         if (kind!=='education'&&member.role!=='admin') {

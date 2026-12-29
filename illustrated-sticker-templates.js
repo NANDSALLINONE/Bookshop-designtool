@@ -14,20 +14,29 @@ const nsIllustratedStickerTemplates = [
     }};
 });
 
-// Portrait artwork keeps the two detail fields side by side above a separate subject badge.
-nsIllustratedStickerTemplates.push(...[
-    [-4210, 'Rainbow Unicorn', 'portrait-rainbow-unicorn', 0],
-    [-4211, 'Strawberry Bunny', 'portrait-strawberry-bunny', 0],
-    [-4212, 'Teddy Party', 'portrait-teddy-party', -2],
-    [-4213, 'Garden Cat', 'portrait-garden-cat', -2],
-].map(([id,name,art,shift]) => ({
-    id,name,product:'name_sticker',builtin:true,is_public:true,config:{
-        category:'Portrait School Labels',bg:'sticker-art/'+art+'.webp',aspect:60/75,defaultSize:[60,75],bw:0,al:'center',
+// Portrait artwork keeps the details above an independently sized subject badge.
+function portraitStickerConfig(bg, category = 'Portrait School Labels', {shift = 0, compactDetails = false, subjectColor} = {}) {
+    return {
+        category,bg,aspect:60/75,defaultSize:[60,75],bw:0,al:'center',
         fieldLayout:{
             n:{x:12,y:73+shift,w:76,h:9,size:18},
             c:{x:12,y:82+shift,w:25,h:6,size:9,format:{bold:true}},
-            sc:{x:38,y:81+shift,w:50,h:8,size:9},
-            s:{x:29,y:89+shift,w:42,h:7,size:14,format:{bold:true}},
+            sc:{x:38,y:(compactDetails?80:81)+shift,w:50,h:compactDetails?7:8,size:9},
+            s:{x:29,y:89+shift,w:42,h:7,size:14,format:{bold:true,...(subjectColor?{color:subjectColor}:{})}},
         }
-    }
+    };
+}
+
+nsIllustratedStickerTemplates.push(...[
+    [-4210, 'Rainbow Unicorn', 'portrait-rainbow-unicorn'],
+    [-4211, 'Strawberry Bunny', 'portrait-strawberry-bunny'],
+    [-4212, 'Teddy Party', 'portrait-teddy-party', {shift:-2}],
+    [-4213, 'Garden Cat', 'portrait-garden-cat', {shift:-2}],
+    [-4214, 'Moonlight Reading', 'portrait-moonlight-reading', {shift:-3,compactDetails:true,subjectColor:'#ffffff'}],
+    [-4215, 'Dino Explorer', 'portrait-dino-explorer', {shift:-3,compactDetails:true}],
+    [-4216, 'Ocean Discovery', 'portrait-ocean-discovery', {shift:-3,compactDetails:true}],
+    [-4217, 'Space Adventure', 'portrait-space-adventure', {shift:-3,compactDetails:true,subjectColor:'#ffffff'}],
+].map(([id,name,art,options]) => ({
+    id,name,product:'name_sticker',builtin:true,is_public:true,
+    config:portraitStickerConfig('sticker-art/'+art+'.webp','Portrait School Labels',options)
 })));

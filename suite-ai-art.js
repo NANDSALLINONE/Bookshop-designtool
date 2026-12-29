@@ -7,6 +7,33 @@ const nsSuiteArt=(()=>{
         cover:{heading:'Generate cover page artwork',placeholder:'A science notebook cover with planets and stars in deep blue and gold',action:'Save and use template'}
     };
 
+    function portraitBadgeArtwork(image) {
+        const canvas=document.createElement('canvas');
+        canvas.width=960;
+        canvas.height=1200;
+        const ctx=canvas.getContext('2d');
+        function plate(x,y,width,height,radius,fill,border) {
+            ctx.beginPath();
+            ctx.roundRect(x,y,width,height,radius);
+            if(fill){ctx.fillStyle=fill;ctx.fill();}
+            if(border){ctx.strokeStyle=border;ctx.lineWidth=8;ctx.stroke();}
+        }
+        ctx.fillStyle='#fff';
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        const frame={x:32,y:28,width:896,height:843};
+        const scale=Math.max(frame.width/image.naturalWidth,frame.height/image.naturalHeight);
+        const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
+        ctx.save();
+        plate(frame.x,frame.y,frame.width,frame.height,70);
+        ctx.clip();
+        ctx.drawImage(image,frame.x+(frame.width-width)/2,frame.y+(frame.height-height)/2,width,height);
+        ctx.restore();
+        plate(frame.x,frame.y,frame.width,frame.height,70,null,'#7f5399');
+        plate(88,838,784,252,45,'#f3e6fa','#7f5399');
+        plate(248,1057,464,101,44,'#cfaae9','#7f5399');
+        return {dataUrl:canvas.toDataURL('image/jpeg',.94),width:canvas.width,height:canvas.height};
+    }
+
     async function invoke(body) {
         const {data,error}=await sb.functions.invoke('suite-image-generate',{body});
         if (error) {
@@ -23,6 +50,12 @@ const nsSuiteArt=(()=>{
         dialog.innerHTML=`
             <form>
                 <h2 id="suite-ai-art-title"></h2>
+                <label data-ai-layout hidden>Sticker layout
+                    <select name="layout">
+                        <option value="">Landscape sticker</option>
+                        <option value="portrait_badge">Portrait with subject badge</option>
+                    </select>
+                </label>
                 <label>Describe the artwork <textarea name="prompt" rows="3" maxlength="600" required></textarea></label>
                 <label data-ai-provider hidden>Image provider
                     <select name="provider">
@@ -46,7 +79,9 @@ const nsSuiteArt=(()=>{
         const find=selector=>dialog.querySelector(selector);
         const form=find('form'),preview=find('img'),status=find('[role=status]');
         const generate=find('[type=submit]'),use=find('[data-apply]'),close=find('[data-close]');
-        const prompt=form.elements.prompt,name=form.elements.artName,provider=form.elements.provider;
+        const prompt=form.elements.prompt,name=form.elements.artName,provider=form.elements.provider,layout=form.elements.layout;
+        find('[data-ai-layout]').hidden=kind!=='name_sticker';
+        if(kind==='name_sticker'&&nsRatio()>0&&nsRatio()<1)layout.value='portrait_badge';
         let availability;
         const quotaDisplay=find('[data-ai-quota]');
         find('h2').textContent=preset.heading;
@@ -62,6 +97,7 @@ const nsSuiteArt=(()=>{
         function setBusy(value) {
             busy=value;
             provider.disabled=value;
+            layout.disabled=value;
             updateAvailability();
             use.disabled=value;
             close.disabled=value;
@@ -74,6 +110,15 @@ const nsSuiteArt=(()=>{
             dialog.remove();
         },{once:true});
         close.onclick=()=>dialog.close();
+        layout.onchange=()=>{
+            result=null;
+            if(objectUrl)URL.revokeObjectURL(objectUrl);
+            objectUrl=null;
+            preview.removeAttribute('src');
+            find('[data-ai-result]').hidden=true;
+            use.hidden=true;
+            status.textContent=layout.value?'The nameplate and subject badge will stay editable.':'';
+        };
         form.onsubmit=async event=>{
             event.preventDefault();
             if (busy||generate.disabled||!prompt.value.trim()) return;
@@ -81,7 +126,8 @@ const nsSuiteArt=(()=>{
             status.textContent='Generating your image…';
             const description=prompt.value.trim();
             try {
-                const data=await invoke({kind,prompt:description,provider:provider.value});
+                const portrait=kind==='name_sticker'&&layout.value==='portrait_badge';
+                const data=await invoke({kind,prompt:description,provider:provider.value,...(portrait?{layout:layout.value}:{})});
                 if (typeof data?.image!=='string'||!['image/jpeg','image/png'].includes(data.mime)) throw new Error('No usable image was returned.');
                 const blob=new Blob([Uint8Array.from(atob(data.image),char=>char.charCodeAt(0))],{type:data.mime});
                 const url=URL.createObjectURL(blob);
@@ -90,8 +136,15 @@ const nsSuiteArt=(()=>{
                 try {await image.decode();} catch(error) {URL.revokeObjectURL(url);throw error;}
                 if (objectUrl) URL.revokeObjectURL(objectUrl);
                 objectUrl=url;
-                result={blob,width:image.naturalWidth,height:image.naturalHeight,dataUrl:'data:'+blob.type+';base64,'+data.image};
-                preview.src=url;
+                if(portrait){
+                    result={...portraitBadgeArtwork(image),layout:'portrait_badge'};
+                    URL.revokeObjectURL(url);
+                    objectUrl=null;
+                    preview.src=result.dataUrl;
+                }else{
+                    result={blob,width:image.naturalWidth,height:image.naturalHeight,dataUrl:'data:'+blob.type+';base64,'+data.image};
+                    preview.src=url;
+                }
                 name.value=description.slice(0,64);
                 find('[data-ai-result]').hidden=false;
                 use.hidden=false;
@@ -145,7 +198,7 @@ const nsSuiteArt=(()=>{
         const account=me?.id;
         if (!account) throw new Error('Sign in again to save the artwork.');
         const cover=kind==='cover';
-        const config={
+        const config=kind==='name_sticker'&&art.layout==='portrait_badge'?portraitStickerConfig(art.dataUrl):{
             category:'AI Artwork',bg:art.dataUrl,aspect:art.width/art.height,bw:0,
             al:cover?'center':'left',b1:'#ffffff',b2:'#ffffff'
         };
