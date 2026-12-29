@@ -24,6 +24,15 @@
 .ns-pdf-pages .edu-sheet [lang="ta"] {font-family:"NS Picture Tamil","Nirmala UI",sans-serif}
 @media print {.ns-bottom-controls,.ns-pdf-pages,.pos-shortcuts {display:none!important}}
 .stk .ln { overflow: visible; }
+.illustrated-sticker-field {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    overflow: hidden;
+}
+.illustrated-sticker-field .ln { flex: none; }
+.illustrated-sticker-field .illustrated-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .school-sticker .school-sticker-text {
     grid-template-columns: max-content minmax(0, var(--school-gap-before))
         max-content minmax(0, var(--school-gap-after)) minmax(min(25%, 12mm), 1fr);

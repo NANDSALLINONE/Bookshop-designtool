@@ -124,7 +124,7 @@ async function init(user, designAccess) {
 async function loadAll() {
     TH.clear();
     designs = (await sb.from('designs').select('*').eq('active', true).order('id')).data || [];
-    designs = designs.concat(nsBuiltins, nsCoverTemplates);
+    designs = designs.concat(nsBuiltins, nsCoverTemplates, nsIllustratedStickerTemplates);
     const fontResult = await sb.from('fonts').select('*').order('name');
     fonts = fontResult.data || [];
     fontLoadErrors.clear();
@@ -227,16 +227,18 @@ function stickerLineFont(row, key) {
     return row.style?.lineFonts?.[key] || defaults.rows.lineFonts?.[key] ||
         typography('rows',group,row.style?.[group]);
 }
-function stickerLineFormat(style, key) {
+function stickerLineFormat(style, key, field) {
     const group = key === 'n' ? 'name' : 'other';
     return {
         ...(style?.[group] || formatState[group]),
+        ...field?.format,
         ...defaults.rows.lineFormats?.[key],
         ...style?.lineFormats?.[key]
     };
 }
 function schoolLabelSettings(row) {
     if (mode !== 'name_sticker' || $('sticker-format')?.value !== 'school') return null;
+    if (row && designs.find(design => design.id === row.d)?.config?.fieldLayout) return null;
     const selectedLanguage = row?.schoolLabel?.language || $('sticker-label-language').value;
     const language = Object.hasOwn(schoolLabelLanguages, selectedLanguage) ? selectedLanguage : 'en';
     const separator = (row?.schoolLabel?.separator || $('sticker-label-separator').value) === '-' ? '-' : ':';
@@ -321,6 +323,8 @@ function addRow() {
 /* ---------- rendering ---------- */
 function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     const cfg = c || (schoolLabel ? {bw:.9,bs:'double'} : {});
+    const fieldLayout = cfg.fieldLayout;
+    if (fieldLayout) schoolLabel = null;
     const layout=style?.layout||{};
     const safeArea=cfg.rect||cfg.textArea;
     const area=(layout.custom?layout.area:null)||safeArea||
@@ -363,24 +367,33 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
     } else {
         if (!area) t.style.maxHeight = '100%';
     }
+    const fieldBoxes = new Map();
+    if (fieldLayout) {
+        el.classList.add('illustrated-sticker');
+        el.dataset.x = '';
+        t.classList.add('illustrated-sticker-text');
+        t.style.cssText = 'position:absolute;inset:0';
+    }
     lines.forEach((x, i) => {
         const d = document.createElement('div');
-        const label = schoolLabel?.labels[stickerLineKeys.indexOf(x?.key)];
+        const key = typeof x === 'object' ? x.key : stickerLineKeys[i];
+        const label = schoolLabel?.labels[stickerLineKeys.indexOf(key)];
         d.className = 'ln';
-        if (x?.key) d.dataset.textLayer = x.key;
+        if (x?.key) d.dataset.textLayer = key;
         const offset = x?.arrangeOffset ?? layout.lineOffsets?.[x?.key];
         if (Number.isFinite(offset?.x) && Number.isFinite(offset?.y)) {
             d.style.transform = `translate(${artwork.w*offset.x/100}mm,${artwork.h*offset.y/100}mm)`;
         }
         d.textContent = typeof x==='object'?x.text:x;
         const isName = typeof x==='object' ? x.group==='name' : i===0;
-        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), !!schoolLabel);
+        d.style.fontFamily = fontStack(x?.font || (isName ? fa : fb), Boolean(schoolLabel || fieldLayout));
         d.style.fontSize = (isName ? sa : sb2) + 'pt';
         if (!label) {
-            if (stickerLineKeys.includes(x?.key)) {
-                const format = stickerLineFormat(style, x.key);
+            if (stickerLineKeys.includes(key)) {
+                const format = stickerLineFormat(style, key, fieldLayout?.[key]);
                 paintTextFormat(d, format);
-                if (format.size) d.style.fontSize = format.size + 'pt';
+                const size = format.size || fieldLayout?.[key]?.size;
+                if (size) d.style.fontSize = size + 'pt';
             } else applyFormat(d, isName ? 'name' : 'other', style);
         }
         if(area){d.style.textAlign=layout.align||d.style.textAlign||cfg.al||'center';d.style.flexShrink='0';d.style.minWidth='0';} if(typeof x==='object'){if(x.size)d.style.fontSize=x.size+'pt';if(x.color)d.style.color=x.color;}
@@ -423,7 +436,20 @@ function sticker(c, lines, w, h, fa, fb, sa, sb2, style, schoolLabel) {
         } else {
             d.dataset.stickerSize = d.style.fontSize;
         }
-        t.appendChild(d);
+        if (fieldLayout) {
+            const slot = fieldLayout[key] ? key : 'sc';
+            let box = fieldBoxes.get(slot);
+            if (!box) {
+                box = document.createElement('div');
+                box.className = 'illustrated-sticker-field';
+                Object.assign(box.style, boxStyle(fieldLayout[slot]));
+                fieldBoxes.set(slot, box);
+                t.appendChild(box);
+            }
+            d.style.textAlign = layout.align || d._nsFx?.align || 'center';
+            d.classList.toggle('illustrated-wrap', slot === 'n' || slot === 'sc');
+            box.appendChild(d);
+        } else t.appendChild(d);
     });
     el.appendChild(t);
     if (cfg.img) {
@@ -458,14 +484,14 @@ function fit(root) {
         }
         line.style.fontSize = line.dataset.fitSize ?? line.dataset.stickerSize;
     }
-    root.querySelectorAll('.ln:not([data-fit-size])').forEach(d => {
+    root.querySelectorAll('.ln:not([data-fit-size],.illustrated-sticker .ln)').forEach(d => {
         let s = parseFloat(d.style.fontSize);
         while (d.scrollWidth > d.clientWidth + 1 && s > 1) {
             s -= .5;
             d.style.fontSize = s + 'pt';
         }
     });
-    for (const text of root.querySelectorAll('.stk > .t')) {
+    for (const text of root.querySelectorAll('.stk > .t:not(.illustrated-sticker-text),.illustrated-sticker-field')) {
         const lines = [...text.children];
         if (text.scrollHeight<=text.clientHeight+1 &&
             !lines.some(line=>line.scrollWidth>line.clientWidth+1)) continue;
@@ -513,7 +539,8 @@ function buildSheet(box, o) {
                 key: 'extra:' + index,
                 group: 'other'
             }))).filter(line => String(line.text ?? '').trim());
-            if (L.length || designs.some(d => d.id===r.d && (d.config?.original || (mode==='cover' && d.product==='cover'))))
+            if (L.length || designs.some(d => d.id===(o.design ?? r.d) &&
+                (d.config?.original || d.config?.fieldLayout || (mode==='cover' && d.product==='cover'))))
                 for (let i = 0; i < (r.q || 1); i++)
                     items.push({ L, d: o.design ?? r.randomDesigns?.[i] ?? r.d, style:r.style, row, schoolLabel });
         });
@@ -582,8 +609,9 @@ $('im').onchange = (e) => {
     };
     r.readAsDataURL(f);
 };
-let artAspect=null;
+let artAspect=null, artFieldLayout=null;
 const dcfg = () => ({
+    ...($('dp').value === 'name_sticker' && artFieldLayout ? {fieldLayout:artFieldLayout} : {}),
     original: $('artOriginal').checked, aspect: artAspect, rect: $('artRect').checked ? Object.fromEntries(['x','y','w','h','color','border','stroke','radius'].map(k=>[k,['color','stroke'].includes(k)?$('art_'+k).value:Number($('art_'+k).value)])) : null,
     b1: $('b1').value, b2: $('b2').value, bc: $('bc').value, bw: +$('bw').value, bs: $('bs').value,
     br: +$('br').value, al: $('al').value, is: $('is').value, iz: +$('iz').value, img: $('fullbg').checked ? null : img, bg: $('fullbg').checked ? img : null, category: $('categoryName').value.trim() || 'Uncategorized',
@@ -645,7 +673,8 @@ function useLibraryDesign(id) {
     const row = rows[index] || rows[0];
     row.d = id;
     delete row.randomDesigns;
-    renderRows();
+    if (design.config?.fieldLayout) selectRow('rows', rows.indexOf(row));
+    else renderRows();
     gen();
     window.dispatchEvent(new Event('ns-edit-completed'));
 }
@@ -1065,7 +1094,7 @@ function editD(id) {
         return;
     const c = d.config;
     editId = d.builtin ? null : id;
-    artAspect=c.aspect||null; $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
+    artAspect=c.aspect||null; artFieldLayout=c.fieldLayout||null; $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
     img = c.bg || c.img || null; $('fullbg').checked=!!c.bg; $('categoryName').value=c.category||'';
     $('dn').value = d.name;
     $('dp').value = d.product || 'name_sticker';
@@ -1086,7 +1115,7 @@ function editD(id) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function resetD() {
-    editId = null; artAspect=null; $('artOriginal').checked=false; $('artRect').checked=false;
+    editId = null; artAspect=null; artFieldLayout=null; $('artOriginal').checked=false; $('artRect').checked=false;
     img = null; $('fullbg').checked=false; $('categoryName').value='';
     $('dn').value = '';
     $('im').value = '';
@@ -1355,11 +1384,11 @@ function drawStk(ctx, el, P, k) {
         drawBorder(ctx, x, y, w, h, br, bw, c.bs || 'solid', c.bc || '#000');
 }
 async function pageToJpeg(pg, pw, ph, dpi) {
-    if (pg.querySelector('.school-sticker')) {
+    if (pg.querySelector('.school-sticker,.illustrated-sticker')) {
         const {width,height} = pg.getBoundingClientRect();
         const canvas = await htmlToImage.toCanvas(pg, {width,height,pixelRatio:dpi/96,backgroundColor:'#fff'});
         const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92));
-        if (!jpeg) throw Error('The school labels could not be rendered.');
+        if (!jpeg) throw Error('The sticker page could not be rendered.');
         return {data:new Uint8Array(await jpeg.arrayBuffer()),w:canvas.width,h:canvas.height};
     }
     const cv = document.createElement('canvas');
@@ -1513,6 +1542,7 @@ function paintLineFontControls() {
     if (!root) return;
     const row = scope.rows === 'selected' ? selected.rows : null;
     const school = schoolLabelSettings(row);
+    const fieldLayout = !school && designs.find(design => design.id === (row?.d ?? rows[0]?.d))?.config?.fieldLayout;
     $('sticker-line-format-help').hidden = !school;
     const labels = currentStickerLineNames(row);
     for (const [index,key] of stickerLineKeys.entries()) {
@@ -1527,12 +1557,18 @@ function paintLineFontControls() {
         control.replaceChildren(...lineFontChoices(value, fallback)
             .map(([name,text]) => new Option(text,name)));
         control.value = value;
-        const format = school ? schoolFieldStyle(row?.style, key, 'value') : stickerLineFormat(row?.style, key);
+        const format = school ? schoolFieldStyle(row?.style, key, 'value') : stickerLineFormat(row?.style, key, fieldLayout?.[key]);
         const size = line.querySelector('input[type=number]');
         const sizeGroup = key === 'n' ? 's1' : 's2';
         size.setAttribute('aria-label', label + ' size (pt)');
         size.value = (school ? owner?.schoolFieldStyles?.[key]?.value?.size : owner?.lineFormats?.[key]?.size) ?? '';
-        size.placeholder = format.size ?? typography('rows', sizeGroup, row?.style?.[sizeGroup]);
+        size.placeholder = format.size ?? fieldLayout?.[key]?.size ?? typography('rows', sizeGroup, row?.style?.[sizeGroup]);
+        if (key === 's') {
+            const shortcut = $('sticker-subject-size');
+            shortcut.parentElement.hidden = mode !== 'name_sticker';
+            shortcut.value = size.value;
+            shortcut.placeholder = size.placeholder;
+        }
         for (const button of line.querySelectorAll('[data-line-style]')) {
             button.setAttribute('aria-label', label + ' ' + button.title.toLowerCase());
             button.setAttribute('aria-pressed', Boolean(format[button.dataset.lineStyle]));

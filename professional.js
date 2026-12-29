@@ -151,6 +151,22 @@
         }
         entry.querySelector('h3').remove();
         const changeFonts = button('Change fonts', () => show('Typography', true));
+        if (kind === 'rows') {
+            const subjectSize = element('input');
+            subjectSize.id = 'sticker-subject-size';
+            subjectSize.type = 'number';
+            subjectSize.min = '.5';
+            subjectSize.max = '200';
+            subjectSize.step = 'any';
+            subjectSize.dataset.x = '';
+            subjectSize.onchange = () => {
+                if (subjectSize.validity.valid) updateStickerLineStyle('s', 'size', subjectSize.value);
+                else paintLineFontControls();
+            };
+            const subjectLabel = element('label', '', 'Subject size (pt)');
+            subjectLabel.append(subjectSize);
+            panes.Content.append(subjectLabel);
+        }
         function editPrintedLabelFont(key = 'all') {
             if (!schoolLabelSettings()) return;
             $('school-format-part').value = 'caption';
