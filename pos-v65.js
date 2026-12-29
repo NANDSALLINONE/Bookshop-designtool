@@ -631,7 +631,7 @@ function paperStudioFonts() {
 function openPaperStudio(view) {
  paperRoute=view;
  if(!paperFrame) {
-  const source=new URL('Paper-Studio.html?v=selected-text1',location.href);
+  const source=new URL('Paper-Studio.html?v=exam-paper-tools1',location.href);
   const status=node('p','Loading Paper Studio…');
   status.setAttribute('role','status');
   const fallback=node('a','Open Paper Studio directly');
