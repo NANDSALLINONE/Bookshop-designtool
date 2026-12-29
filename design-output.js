@@ -1,6 +1,60 @@
 'use strict';
 
 window.nsDesignOutput = (() => {
+    const uploadedFontFiles = new Map();
+
+    function fontFile(url) {
+        if (!uploadedFontFiles.has(url)) {
+            const request = fetch(url).then(response => {
+                if (!response.ok) throw new Error('Font download failed.');
+                return response.blob();
+            }).catch(error => {
+                uploadedFontFiles.delete(url);
+                throw error;
+            });
+            uploadedFontFiles.set(url,request);
+        }
+        return uploadedFontFiles.get(url);
+    }
+
+    async function loadUploadedFont(font) {
+        const file = await fontFile(font.url);
+        return new FontFace(font.name,await file.arrayBuffer()).load();
+    }
+
+    function fontDataUrl(file) {
+        return new Promise((resolve,reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function exportFontCSS(stage, uploadedFonts, failedFonts) {
+        const usedFamilies = new Set();
+        const walker = document.createTreeWalker(stage,NodeFilter.SHOW_TEXT);
+        for (let text=walker.nextNode();text;text=walker.nextNode()) {
+            if (!text.data.trim()) continue;
+            const family = getComputedStyle(text.parentElement).fontFamily;
+            const names = family.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,"']+/g) || [];
+            for (const name of names) usedFamilies.add(name.trim().replace(/^["']|["']$/g,'').replace(/\\(.)/g,'$1').toLowerCase());
+        }
+        const used = uploadedFonts.filter(font => usedFamilies.has(font.name.toLowerCase()));
+        const localCSS = await htmlToImage.getFontEmbedCSS(stage);
+        // Fonts registered through FontFace are invisible to html-to-image's stylesheet scan.
+        const embedded = await Promise.all(used.map(async font => {
+            try {
+                if (failedFonts.has(font.name)) throw new Error('Font was unavailable when loaded.');
+                const source = await fontDataUrl(await fontFile(font.url));
+                return `@font-face { font-family: ${JSON.stringify(font.name)}; src: url("${source}"); }`;
+            } catch {
+                throw new Error(`The font “${font.name}” could not be loaded for this PDF.`);
+            }
+        }));
+        return [localCSS,...embedded].join('\n');
+    }
+
     function wheel(stage, artwork, change) {
         stage.addEventListener('wheel', event => {
             const page = artwork();
@@ -93,5 +147,5 @@ window.nsDesignOutput = (() => {
     }
     document.addEventListener('DOMContentLoaded',styleDesignTools);
     window.addEventListener('ns-workspace',styleDesignTools);
-    return {wheel,savePages,printArtwork};
+    return {wheel,savePages,printArtwork,loadUploadedFont,exportFontCSS};
 })();

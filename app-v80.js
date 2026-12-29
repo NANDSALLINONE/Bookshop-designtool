@@ -134,8 +134,7 @@ async function loadAll() {
     }
     await Promise.all(fonts.map(async f => {
         try {
-            const face = new FontFace(f.name, `url(${JSON.stringify(f.url)})`);
-            document.fonts.add(await face.load());
+            document.fonts.add(await nsDesignOutput.loadUploadedFont(f));
         } catch {
             fontLoadErrors.add(f.name);
         }
@@ -1471,10 +1470,10 @@ function drawStk(ctx, el, P, k) {
     if (bw > 0)
         drawBorder(ctx, x, y, w, h, br, bw, c.bs || 'solid', c.bc || '#000');
 }
-async function pageToJpeg(pg, pw, ph, dpi) {
+async function pageToJpeg(pg, pw, ph, dpi, fontEmbedCSS) {
     if (pg.querySelector('.school-sticker,.illustrated-sticker')) {
         const {width,height} = pg.getBoundingClientRect();
-        const canvas = await htmlToImage.toCanvas(pg, {width,height,pixelRatio:dpi/96,backgroundColor:'#fff'});
+        const canvas = await htmlToImage.toCanvas(pg, {width,height,pixelRatio:dpi/96,backgroundColor:'#fff',fontEmbedCSS});
         const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .92));
         if (!jpeg) throw Error('The sticker page could not be rendered.');
         return {data:new Uint8Array(await jpeg.arrayBuffer()),w:canvas.width,h:canvas.height};
@@ -1548,9 +1547,11 @@ async function exportPdf(build, name) {
         await Promise.all([...st.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => { }) : 0));
         await document.fonts.ready;
         const dpi = Math.min(250, 5000 / (Math.max(r.pw, r.ph) / 25.4)), pages = [...st.children], out = [];
+        const fontEmbedCSS = st.querySelector('.school-sticker,.illustrated-sticker')
+            ? await nsDesignOutput.exportFontCSS(st,fonts,fontLoadErrors) : undefined;
         for (let i = 0; i < pages.length; i++) {
             toast(TT(`PDF page ${i + 1} / ${pages.length}`, `PDF පිටුව ${i + 1} / ${pages.length}`), true);
-            out.push(await pageToJpeg(pages[i], r.pw, r.ph, dpi));
+            out.push(await pageToJpeg(pages[i], r.pw, r.ph, dpi,fontEmbedCSS));
             await new Promise(res => setTimeout(res));
         }
         download(makePdf(out, r.pw, r.ph), name);
