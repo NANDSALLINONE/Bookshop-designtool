@@ -603,10 +603,13 @@ function receiptActions(receipt,openWhatsApp=false) {
     if(openWhatsApp) prepareWhatsApp().catch(error=>nsNotify(error.message));
 }
 
-const artwork=node('section'),nameCards=node('section'),designMenu=node('section');
+const artwork=node('section'),nameCards=node('section'),designMenu=node('section'),paperStudio=node('section');
 designMenu.id='v-design-menu';
 designMenu.className='hide';
 root.before(designMenu);
+paperStudio.id='v-paper';
+paperStudio.className='hide';
+root.before(paperStudio);
 for(const [id,section] of [['free',artwork],['card',nameCards]]) {
  section.id='v-'+id;
  section.className='fd-workspace hide';
@@ -619,6 +622,32 @@ let studioViews=[];
 let resumeDesign, resumePOS, resumeTool;
 const lastView={};
 const resumeKey='ns-suite-resume:';
+let paperFrame,paperRoute;
+function openPaperStudio(view) {
+ paperRoute=view;
+ if(!paperFrame) {
+  const source=new URL('Paper-Studio.html?v=picture-workspace1',location.href);
+  const status=node('p','Loading Paper Studio…');
+  status.setAttribute('role','status');
+  const fallback=node('a','Open Paper Studio directly');
+  fallback.href=source.href;
+  fallback.hidden=true;
+  paperFrame=node('iframe');
+  paperFrame.addEventListener('load',()=>{
+   if(paperFrame.contentWindow?.nsPaperStudio) {
+    status.hidden=true;
+    paperFrame.contentWindow.nsPaperStudio.show(paperRoute);
+   } else {
+    status.textContent='Paper Studio could not load in this workspace.';
+    fallback.hidden=false;
+   }
+  });
+  paperFrame.src=source.href;
+  paperStudio.append(status,fallback,paperFrame);
+ }
+ paperFrame.title=view==='ocr'?'Image to text':'Paper Studio';
+ paperFrame.contentWindow?.nsPaperStudio?.show(view);
+}
 function rememberWorkspace(kind,view) {
  if(!me?.id||lastView[kind]===view)return;
  lastView[kind]=view;
@@ -646,7 +675,7 @@ function syncNav(t) {
   if(b.id==='t-'+(t==='card'?'free':t))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
  }
  const menu=el('project-menu');
- menu.hidden=workspace!=='design'||['design-menu','education','free','card'].includes(t);
+ menu.hidden=workspace!=='design'||['design-menu','education','free','card','paper','ocr'].includes(t);
  menu.open=false;
  document.querySelector('.ui').dataset.workspace=workspace;
  window.dispatchEvent(new CustomEvent('ns-workspace',{detail:t}));
@@ -675,7 +704,10 @@ window.tab=function(t,posView='billing') {
  designMenu.classList.toggle('hide',t!=='design-menu');
  artwork.classList.toggle('hide',t!=='free');
  nameCards.classList.toggle('hide',t!=='card');
- studioTab(['home','pos','design-menu','free','card'].includes(t)?'__none':t);
+ const paperView=t==='paper'||t==='ocr';
+ paperStudio.classList.toggle('hide',!paperView);
+ studioTab(['home','pos','design-menu','free','card','paper','ocr'].includes(t)?'__none':t);
+ if(paperView)openPaperStudio(t);
  if(t==='free'||t==='card') {
   const panel=t==='card'?nameCards:artwork;
   nsFreeDesign.show(panel,me.id+':'+t,()=>tab('design-menu'),t==='card'?'card':'square');
@@ -717,7 +749,12 @@ init=function() {
     name.className='nav-label';
     free.replaceChildren(mark,name);
     el('suite-account').before(free);
-    studioViews.push('free','card');
+    studioViews.push('free','card','paper','ocr');
+    for(const [id,label] of [['paper','Paper Studio'],['ocr','Image to text']]){
+     const tool=button(label,()=>tab(id));
+     tool.id='t-'+id;
+     el('suite-account').before(tool);
+    }
     const dictionary=button('Dictionary',()=>nsSuiteDictionary.open());
     dictionary.id='t-dictionary';
     dictionary.type='button';

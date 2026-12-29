@@ -768,3 +768,9 @@
         #project-status {max-width:6.5rem}
     }
 }
+
+@media screen {
+    #v-paper:not(.hide) {display:flex;flex-direction:column;min-height:0;overflow:hidden}
+    #v-paper iframe {border:0;display:block;width:100%;min-height:0;flex:1}
+    #v-paper > :is(p,a) {margin:8px 16px}
+}
