@@ -13,3 +13,21 @@ const nsIllustratedStickerTemplates = [
         fieldLayout:{s:box(subject,16,{bold:true}),n:box(student,16),sc:box(school,11),c:box(grade,11,{bold:true})}
     }};
 });
+
+// Portrait artwork keeps the two detail fields side by side above a separate subject badge.
+nsIllustratedStickerTemplates.push(...[
+    [-4210, 'Rainbow Unicorn', 'portrait-rainbow-unicorn', 0],
+    [-4211, 'Strawberry Bunny', 'portrait-strawberry-bunny', 0],
+    [-4212, 'Teddy Party', 'portrait-teddy-party', -2],
+    [-4213, 'Garden Cat', 'portrait-garden-cat', -2],
+].map(([id,name,art,shift]) => ({
+    id,name,product:'name_sticker',builtin:true,is_public:true,config:{
+        category:'Portrait School Labels',bg:'sticker-art/'+art+'.webp',aspect:60/75,defaultSize:[60,75],bw:0,al:'center',
+        fieldLayout:{
+            n:{x:12,y:73+shift,w:76,h:9,size:18},
+            c:{x:12,y:82+shift,w:25,h:6,size:9,format:{bold:true}},
+            sc:{x:38,y:81+shift,w:50,h:8,size:9},
+            s:{x:29,y:89+shift,w:42,h:7,size:14,format:{bold:true}},
+        }
+    }
+})));

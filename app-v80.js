@@ -515,7 +515,8 @@ function buildSheet(box, o) {
     o = o || {};
     const [pw, ph] = o.paper || paperSize('paper', 'ori');
     const m = +$('mg').value, g = +$('gp').value, fp = o.fp ?? $('fp').checked;
-    const w = fp ? pw - 2 * m : +$('sw').value, h = fp ? ph - 2 * m : +$('sh').value;
+    const [width,height] = o.size ?? [+$('sw').value,+$('sh').value];
+    const w = fp ? pw - 2 * m : width, h = fp ? ph - 2 * m : height;
     const cols = Math.floor((pw - 2 * m + g) / (w + g)), rw = Math.floor((ph - 2 * m + g) / (h + g));
     if (![pw, ph, w, h, m, g].every(Number.isFinite) || Math.min(pw, ph, w, h) <= 0 || m < 0 || g < 0 || cols < 1 || rw < 1) {
         $('info').textContent='Error: Sticker bigger than paper'; $('info').classList.add('ns-busy-error');
@@ -609,9 +610,10 @@ $('im').onchange = (e) => {
     };
     r.readAsDataURL(f);
 };
-let artAspect=null, artFieldLayout=null;
+let artAspect=null, artFieldLayout=null, artDefaultSize=null;
 const dcfg = () => ({
     ...($('dp').value === 'name_sticker' && artFieldLayout ? {fieldLayout:artFieldLayout} : {}),
+    ...($('dp').value === 'name_sticker' && artDefaultSize ? {defaultSize:artDefaultSize} : {}),
     original: $('artOriginal').checked, aspect: artAspect, rect: $('artRect').checked ? Object.fromEntries(['x','y','w','h','color','border','stroke','radius'].map(k=>[k,['color','stroke'].includes(k)?$('art_'+k).value:Number($('art_'+k).value)])) : null,
     b1: $('b1').value, b2: $('b2').value, bc: $('bc').value, bw: +$('bw').value, bs: $('bs').value,
     br: +$('br').value, al: $('al').value, is: $('is').value, iz: +$('iz').value, img: $('fullbg').checked ? null : img, bg: $('fullbg').checked ? img : null, category: $('categoryName').value.trim() || 'Uncategorized',
@@ -620,8 +622,9 @@ function prevD() {
     const p = $('dprev');
     p.innerHTML = '';
     const cover = $('dp').value === 'cover';
-    const [width,height] = cover ? [55,78] : [90,45];
-    const s = sticker(dcfg(), cover ? COVER_SAMPLE : SAMPLE, width, height, 'Iskoola Pota', 'Iskoola Pota', cover ? 11 : 16, cover ? 8 : 11);
+    const config = dcfg();
+    const [width,height] = templateStickerSize(config) || (cover ? [55,78] : [90,45]);
+    const s = sticker(config, cover ? COVER_SAMPLE : SAMPLE, width, height, 'Iskoola Pota', 'Iskoola Pota', cover ? 11 : 16, cover ? 8 : 11);
     p.style.height = height+'mm';
     s.style.position = 'relative';
     p.appendChild(s);
@@ -661,6 +664,23 @@ function renderLists() {
     }).join('') || 'No designs match these filters.';
     $('dlist').querySelectorAll('.tslot').forEach(s => s.replaceWith(thumbOf(+s.dataset.id, 200)));
 }
+function templateStickerSize(config) {
+    const size = config?.defaultSize;
+    return Array.isArray(size) && size.length === 2 && size.every(value => Number.isFinite(value) && value >= 5 && value <= 1000)
+        ? size : null;
+}
+function setTemplateStickerSize(size) {
+    $('fp').checked = false;
+    for (const [index,id] of ['sw','sh'].entries()) {
+        $(id).value = size[index];
+        $(id).dispatchEvent(new Event('ns-measurement-sync'));
+    }
+}
+function useTemplateSizeOnDefaultSheet(config) {
+    const size = templateStickerSize(config);
+    if (size && rows.length === 1 && +$('sw').value === 90 && +$('sh').value === 45 && !$('fp').checked)
+        setTemplateStickerSize(size);
+}
 function useLibraryDesign(id) {
     const design = designs.find(item => item.id === id);
     if (!design) return;
@@ -673,6 +693,7 @@ function useLibraryDesign(id) {
     const row = rows[index] || rows[0];
     row.d = id;
     delete row.randomDesigns;
+    useTemplateSizeOnDefaultSheet(design.config);
     if (design.config?.fieldLayout) selectRow('rows', rows.indexOf(row));
     else renderRows();
     gen();
@@ -1094,7 +1115,7 @@ function editD(id) {
         return;
     const c = d.config;
     editId = d.builtin ? null : id;
-    artAspect=c.aspect||null; artFieldLayout=c.fieldLayout||null; $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
+    artAspect=c.aspect||null; artFieldLayout=c.fieldLayout||null; artDefaultSize=templateStickerSize(c); $('artOriginal').checked=!!c.original; $('artRect').checked=!!c.rect; if(c.rect)for(const k of Object.keys(c.rect)){if($('art_'+k))$('art_'+k).value=c.rect[k];}
     img = c.bg || c.img || null; $('fullbg').checked=!!c.bg; $('categoryName').value=c.category||'';
     $('dn').value = d.name;
     $('dp').value = d.product || 'name_sticker';
@@ -1115,7 +1136,7 @@ function editD(id) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function resetD() {
-    editId = null; artAspect=null; artFieldLayout=null; $('artOriginal').checked=false; $('artRect').checked=false;
+    editId = null; artAspect=null; artFieldLayout=null; artDefaultSize=null; $('artOriginal').checked=false; $('artRect').checked=false;
     img = null; $('fullbg').checked=false; $('categoryName').value='';
     $('dn').value = '';
     $('im').value = '';
@@ -1133,8 +1154,8 @@ const TH = new Map();
 let tstage = null;
 function thumbEl(cfg, key, tw, cover = false) {
     tw = tw || 132;
-    const [width,height] = cover ? [90,127] : [90,45];
-    if (cover) tw = Math.min(tw, tw <= 84 ? 48 : 112);
+    const [width,height] = templateStickerSize(cfg) || (cover ? [90,127] : [90,45]);
+    if (height > width) tw = Math.min(tw, tw <= 84 ? 48 : 112);
     let src = TH.get(key);
     if (!src) {
         if (!tstage) {
@@ -1229,6 +1250,7 @@ function pickDesign(id) {
     closePick();
     if (!b)
         return;
+    useTemplateSizeOnDefaultSheet(designs.find(item => item.id === id)?.config);
     if (b.id === 'dselb') {
         $('dsel').value = String(id);
         applyAll();
@@ -1491,9 +1513,10 @@ function designPdf(id) {
         return;
     const prod = d.product || 'name_sticker', cover = prod === 'cover', same = prod === mode;
     const hasText = same && rows.some(r => [r.n,r.c,r.s,r.sc,...(r.extra || []).map(line => line?.text ?? line)].some(x => String(x ?? '').trim()));
+    const size = templateStickerSize(d.config);
     const o = {
         paper: paperSize('paper', 'ori'), design: id, sample: !hasText ? (cover ? COVER_SAMPLE : SAMPLE) : null,
-        fp: cover ? true : same ? $('fp').checked : false,
+        fp: cover || (!size && same && $('fp').checked), size,
         s1: same ? typography('rows','s1') : cover ? 36 : 20, s2: same ? typography('rows','s2') : cover ? 22 : 14,
     };
     exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`);
@@ -1808,6 +1831,18 @@ function nsLayoutEditor() {
  const l=row.style?.layout||{};
  const getLayout=()=>((row.style??={}).layout??={});
  const refresh=()=>{if($('pages').children.length)gen();};
+ const size=templateStickerSize(cfg);
+ if(size) {
+  const button=document.createElement('button');
+  button.type='button';
+  button.textContent='Use template size ('+size.join(' × ')+' mm)';
+  button.onclick=()=>{
+   setTemplateStickerSize(size);
+   refresh();
+   window.dispatchEvent(new Event('ns-edit-completed'));
+  };
+  layoutHost.append(button);
+ }
  function field(host,label,type,value,change,opts) {
   const wrap=document.createElement('label');
   const caption=document.createElement('span');
