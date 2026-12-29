@@ -347,7 +347,14 @@
             });
             const orientation = button('Best orientation at current size',useBestStickerOrientation);
             packingControls.append(label,orientation);
+            const dpiLabel = element('label', '', 'Save PDF quality');
+            const dpi = element('select');
+            dpi.id = 'sticker-pdf-dpi';
+            dpi.setAttribute('aria-label','Save PDF quality');
+            dpi.append(new Option('Standard','standard'),new Option('High quality · 300 DPI','300'));
+            dpiLabel.append(dpi);
             paper.after(packingControls);
+            packingControls.after(dpiLabel);
             window.addEventListener('ns-workspace',() => {packingControls.hidden=mode!=='name_sticker';});
         }
         const measurements = kind === 'rows'
@@ -406,7 +413,7 @@
     // Each product retains its draft while navigating. Saved projects use the same
     // existing JSON payload with optional V8 fields.
     const controls = {
-        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','sticker-packing','ratioLock','catFilter','randomMode','dfl','dsel',...Object.keys(schoolLabelDefaults)],
+        rows: ['paper','paper-custom','ori','sw','sh','mg','gp','fp','sticker-packing','sticker-pdf-dpi','ratioLock','catFilter','randomMode','dfl','dsel',...Object.keys(schoolLabelDefaults)],
         shapeRows: shapePrintControls
     };
     function snapshot(kind) {
@@ -423,7 +430,7 @@
     }
     function restore(kind, state, preview, selection = -1) {
         const data = structuredClone(state);
-        if (kind === 'rows') data.controls = {...schoolLabelDefaults,'sticker-packing':'center',...data.controls};
+        if (kind === 'rows') data.controls = {...schoolLabelDefaults,'sticker-packing':'center','sticker-pdf-dpi':'standard',...data.controls};
         if (kind === 'rows') rows = data.rows;
         else shapeRows = data.rows;
         restoreTypography(kind,data.defaults,data.controls);

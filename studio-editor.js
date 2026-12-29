@@ -68,7 +68,7 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         const product=mode;
         nsSuiteArt.open(product,art=>nsSuiteArt.saveTemplate(product,art));
     });
-    const portraitSheetTool = button('Portrait subject sheet',() => openPortraitStickerSheet());
+    const portraitSheetTool = button('Subject sticker sheet',() => openSubjectStickerSheet());
     const moveLabelTool = button('Move text label',() => editor.enableTextArrangement?.(rowIndex(),activeLayer));
     extraTools.append(keyboardTool, ideasTool, artTool, portraitSheetTool, moveLabelTool);
     toolBar.append(primaryTools, extraTools);

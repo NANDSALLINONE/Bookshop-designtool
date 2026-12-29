@@ -36,7 +36,8 @@ Deno.serve(async request=>{
         const kind=data?.kind;
         if (typeof kind!=='string'||!Object.hasOwn(presets,kind)) return json({error:'Choose an image workspace.'},400);
         const layout=data.layout;
-        const grid=layout==='portrait_grid';
+        const landscapeGrid=layout==='landscape_grid';
+        const grid=layout==='portrait_grid'||landscapeGrid;
         if (layout!=null&&(kind!=='name_sticker'||(!grid&&layout!=='portrait_badge')))
             return json({error:'Choose a supported sticker layout.'},400);
         const preset=layout==='portrait_badge'?portraitSticker:presets[kind as keyof typeof presets];
@@ -84,6 +85,7 @@ Deno.serve(async request=>{
             });
             brief=gridSide===1 ? portraitSticker.brief
                 : `One square contact sheet containing exactly ${gridSide} columns and ${gridSide} rows of independent, full-bleed square storybook illustrations. Each cell is the same size. Tile from edge to edge with straight seams exactly on the grid. No outer frame, margins, gutters, shared background, or objects crossing seams. Keep each focal character inside the central 75% of its cell. Use a different scene and subject-specific props in each cell. Child-friendly school art. No printed text, letters, numbers, logos, watermarks, badges, or nameplates.`;
+            if (landscapeGrid) brief+=' Each square illustration will be placed in the artwork panel on the right of a wide landscape school label. Compose each scene as standalone art, using the square for the illustration without reserving space for type.';
             brief+=' Art style: '+(prompt||'colorful storybook')+'. Scenes in reading order, using the subject names only as visual themes: '+panels.join('; ')+'.';
         } else {
             if (!prompt||prompt.length>600) return json({error:'Enter an image description of up to 600 characters.'},400);

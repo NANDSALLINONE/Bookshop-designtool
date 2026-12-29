@@ -7,10 +7,11 @@ const nsSuiteArt=(()=>{
         cover:{heading:'Generate cover page artwork',placeholder:'A science notebook cover with planets and stars in deep blue and gold',action:'Save and use template'}
     };
 
-    function portraitBadgeArtwork(image, crop = {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}) {
+    function badgeArtwork(image, crop = {x:0,y:0,w:image.naturalWidth,h:image.naturalHeight}, orientation = 'portrait') {
+        const landscape=orientation==='landscape';
         const canvas=document.createElement('canvas');
-        canvas.width=960;
-        canvas.height=1200;
+        canvas.width=landscape?1200:960;
+        canvas.height=landscape?600:1200;
         const ctx=canvas.getContext('2d');
         function plate(x,y,width,height,radius,fill,border) {
             ctx.beginPath();
@@ -20,7 +21,8 @@ const nsSuiteArt=(()=>{
         }
         ctx.fillStyle='#fff';
         ctx.fillRect(0,0,canvas.width,canvas.height);
-        const frame={x:32,y:28,width:896,height:784};
+        if (landscape) plate(12,12,1176,576,45,'#f3e6fa','#7f5399');
+        const frame=landscape?{x:621,y:28,width:551,height:544}:{x:32,y:28,width:896,height:784};
         const scale=Math.min(crop.w/frame.width,crop.h/frame.height);
         const width=frame.width*scale,height=frame.height*scale;
         ctx.save();
@@ -30,8 +32,13 @@ const nsSuiteArt=(()=>{
             frame.x,frame.y,frame.width,frame.height);
         ctx.restore();
         plate(frame.x,frame.y,frame.width,frame.height,70,null,'#7f5399');
-        plate(88,766,784,324,45,'#f3e6fa','#7f5399');
-        plate(248,1057,464,101,44,'#cfaae9','#7f5399');
+        if (landscape) {
+            plate(32,26,578,421,33,'#fffaff',null);
+            plate(56,447,522,113,38,'#cfaae9','#7f5399');
+        } else {
+            plate(88,766,784,324,45,'#f3e6fa','#7f5399');
+            plate(248,1057,464,101,44,'#cfaae9','#7f5399');
+        }
         return {dataUrl:canvas.toDataURL('image/jpeg',.94),width:canvas.width,height:canvas.height};
     }
 
@@ -57,12 +64,12 @@ const nsSuiteArt=(()=>{
     async function generatePortrait(prompt,provider) {
         const data=await invoke({kind:'name_sticker',layout:'portrait_badge',prompt,provider});
         const {url,image}=await previewImage(data);
-        try {return portraitBadgeArtwork(image);}
+        try {return badgeArtwork(image);}
         finally {URL.revokeObjectURL(url);}
     }
 
-    async function generatePortraitSheet(subjects,prompt) {
-        const data=await invoke({kind:'name_sticker',layout:'portrait_grid',subjects,prompt,provider:'free'});
+    async function generateSubjectSheet(subjects,prompt,orientation) {
+        const data=await invoke({kind:'name_sticker',layout:orientation==='landscape'?'landscape_grid':'portrait_grid',subjects,prompt,provider:'free'});
         const side=Math.ceil(Math.sqrt(subjects.length));
         if(data?.gridSide!==side) throw new Error('The artwork service did not return the requested grid.');
         const {url,image}=await previewImage(data);
@@ -70,9 +77,9 @@ const nsSuiteArt=(()=>{
             const w=image.naturalWidth/side,h=image.naturalHeight/side;
             if(Math.min(w,h)<256||Math.abs(w/h-1)>.08) throw new Error('The returned artwork grid has an unexpected size.');
             const inset=side===1?0:.025;
-            return subjects.map((_,index)=>portraitBadgeArtwork(image,{
+            return subjects.map((_,index)=>badgeArtwork(image,{
                 x:(index%side+inset)*w,y:(Math.floor(index/side)+inset)*h,w:w*(1-2*inset),h:h*(1-2*inset)
-            }));
+            },orientation));
         } finally {URL.revokeObjectURL(url);}
     }
 
@@ -248,5 +255,5 @@ const nsSuiteArt=(()=>{
         },'Download image');
     }
 
-    return {open,openDownload,saveTemplate,generatePortraitSheet};
+    return {open,openDownload,saveTemplate,generateSubjectSheet};
 })();

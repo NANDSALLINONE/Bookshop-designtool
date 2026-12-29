@@ -741,10 +741,20 @@ function setTemplateStickerSize(size) {
         $(id).dispatchEvent(new Event('ns-measurement-sync'));
     }
 }
-function useTemplateSizeOnDefaultSheet(config) {
+function stickerTemplateOrientation(config) {
+    const size=templateStickerSize(config);
+    return (config?.aspect || (size?size[0]/size[1]:2)) < 1 ? 'portrait' : 'landscape';
+}
+function useTemplateSizeOnSheet(config) {
     const size = templateStickerSize(config);
-    if (size && rows.length === 1 && +$('sw').value === 90 && +$('sh').value === 45 && !$('fp').checked)
+    const w=+$('sw').value,h=+$('sh').value;
+    const portrait=stickerTemplateOrientation(config)==='portrait';
+    if (mode==='name_sticker' && h>0 && w>0 && (w<h)!==portrait) {
+        setTemplateStickerSize(size || (portrait?[60,75]:[90,45]));
+        $('ratioLock').checked=true;
+    } else if (size && rows.length===1 && w===90 && h===45 && !$('fp').checked) {
         setTemplateStickerSize(size);
+    }
 }
 function useLibraryDesign(id) {
     const design = designs.find(item => item.id === id);
@@ -758,7 +768,7 @@ function useLibraryDesign(id) {
     const row = rows[index] || rows[0];
     row.d = id;
     delete row.randomDesigns;
-    useTemplateSizeOnDefaultSheet(design.config);
+    useTemplateSizeOnSheet(design.config);
     if (design.config?.fieldLayout) selectRow('rows', rows.indexOf(row));
     else renderRows();
     gen();
@@ -1114,7 +1124,15 @@ function dOpts(sel) {
     return '<option value="-1">Plain border</option>' +
         list.map(d => `<option value="${d.id}" ${d.id === sel ? 'selected' : ''}>${esc(dlabel(d))}</option>`).join('');
 }
-function applyAll() { rows.forEach(r => {r.d = +$('dsel').value;delete r.randomDesigns;}); $('dselb').dataset.d = $('dsel').value; renderRows(); paintPickers($('dselb').parentNode); }
+function applyAll() {
+    const id=+$('dsel').value;
+    useTemplateSizeOnSheet(designs.find(item=>item.id===id)?.config);
+    rows.forEach(row=>{row.d=id;delete row.randomDesigns;});
+    $('dselb').dataset.d=$('dsel').value;
+    renderRows();
+    paintPickers($('dselb').parentNode);
+    if ($('pages').children.length) gen();
+}
 async function togPub(id, pub) {
     const { error } = await sb.from('designs').update({ is_public: pub }).eq('id', id);
     if (error)
@@ -1315,12 +1333,12 @@ function pickDesign(id) {
     closePick();
     if (!b)
         return;
-    useTemplateSizeOnDefaultSheet(designs.find(item => item.id === id)?.config);
     if (b.id === 'dselb') {
         $('dsel').value = String(id);
         applyAll();
     }
     else {
+        useTemplateSizeOnSheet(designs.find(item => item.id === id)?.config);
         rows[+b.dataset.i].d = id; delete rows[+b.dataset.i].randomDesigns;
         b.dataset.d = id;
         paintPickers(b.parentNode);
@@ -1527,7 +1545,7 @@ function download(blob, name) {
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
-async function exportPdf(build, name) {
+async function exportPdf(build, name, highResolution = false) {
     const st = document.createElement('div');
     st.id = 'pdfstage';
     document.body.appendChild(st);
@@ -1546,7 +1564,10 @@ async function exportPdf(build, name) {
         }
         await Promise.all([...st.querySelectorAll('img')].map(i => i.decode ? i.decode().catch(() => { }) : 0));
         await document.fonts.ready;
-        const dpi = Math.min(250, 5000 / (Math.max(r.pw, r.ph) / 25.4)), pages = [...st.children], out = [];
+        const dpi = highResolution ? 300 : Math.min(250, 5000 / (Math.max(r.pw, r.ph) / 25.4));
+        if (highResolution && r.pw*r.ph*(dpi/25.4)**2 > 42000000)
+            throw new Error('This paper size is too large for 300 DPI export. Choose standard quality or a smaller paper size.');
+        const pages = [...st.children], out = [];
         const fontEmbedCSS = st.querySelector('.school-sticker,.illustrated-sticker')
             ? await nsDesignOutput.exportFontCSS(st,fonts,fontLoadErrors) : undefined;
         for (let i = 0; i < pages.length; i++) {
@@ -1568,7 +1589,7 @@ async function exportPdf(build, name) {
 const stamp = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
 function savePdf() {
     const paper = paperSize('paper', 'ori');
-    exportPdf(st => buildSheet(st, { paper }), `${mode}-${stamp()}.pdf`);
+    exportPdf(st => buildSheet(st, { paper }), `${mode}-${stamp()}.pdf`,$('sticker-pdf-dpi')?.value==='300');
 }
 function savePdfShapes() {
     const settings = shapeOutputSettings();
@@ -1586,7 +1607,7 @@ function designPdf(id) {
         fp: cover || (!size && same && $('fp').checked), size,
         s1: same ? typography('rows','s1') : cover ? 36 : 20, s2: same ? typography('rows','s2') : cover ? 22 : 14,
     };
-    exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`);
+    exportPdf(st => buildSheet(st, o), `${d.name.replace(/[\\/:*?"<>|]+/g, '_')}-${stamp()}.pdf`,$('sticker-pdf-dpi')?.value==='300');
 }
 
 // V2 formatting and productivity controls

@@ -1,18 +1,19 @@
 'use strict';
 
-function openPortraitStickerSheet() {
+function openSubjectStickerSheet() {
     const maxSubjects = 9;
-    const portraitDesigns = designs.filter(design => design.product === 'name_sticker' &&
-        design.config?.fieldLayout && design.config.aspect === 60 / 75);
-    const builtins = portraitDesigns.filter(design => design.builtin);
     const first = selected.rows || rows[0] || {};
     const dialog = document.createElement('dialog');
     dialog.className = 'studio-dialog suite-ai-art portrait-sheet';
     dialog.setAttribute('aria-labelledby','portrait-sheet-title');
     dialog.innerHTML = `
         <form>
-            <h2 id="portrait-sheet-title">Portrait subject sheet</h2>
+            <h2 id="portrait-sheet-title">Subject sticker sheet</h2>
             <p>Enter student details once. Create up to nine different stickers on one A4 page.</p>
+            <label>Sticker format <select name="format" aria-label="Sticker format">
+                <option value="portrait">Portrait (60 × 75 mm)</option>
+                <option value="landscape">Landscape (90 × 45 mm)</option>
+            </select></label>
             <label>Set font for all sticker text <select data-all-fonts aria-label="Set font for all sticker text"></select></label>
             <fieldset class="portrait-sheet-details">
                 <legend>Student details</legend>
@@ -44,6 +45,13 @@ function openPortraitStickerSheet() {
     const add = dialog.querySelector('[data-add]');
     const status = dialog.querySelector('[role=status]');
     const theme = form.elements.theme;
+    const format = form.elements.format;
+    const currentDesign = designs.find(design=>design.id===first.d);
+    if (currentDesign) format.value = stickerTemplateOrientation(currentDesign.config);
+    const availableDesigns = () => designs
+        .filter(design => (design.product || 'name_sticker') === 'name_sticker' &&
+            !design.config?.original && stickerTemplateOrientation(design.config) === format.value)
+        .sort((a,b) => Number(Boolean(b.config?.fieldLayout))-Number(Boolean(a.config?.fieldLayout)));
     const generated = new WeakMap();
     const subjects = [];
     const fontOptions = fontChoices();
@@ -107,6 +115,14 @@ function openPortraitStickerSheet() {
             !subjects.some(entry => entry.artwork.value === 'ai');
     }
 
+    function artworkOptions(select, preferred) {
+        const choices = availableDesigns();
+        select.replaceChildren(new Option('Automatic — different ready-made designs','auto'),
+            new Option('Generate AI artwork for this subject','ai'),
+            ...choices.map(design=>new Option(design.name,String(design.id))));
+        select.value = [...select.options].some(option=>option.value===preferred) ? preferred : 'auto';
+    }
+
     function addSubject(row = {}) {
         const entry = document.createElement('div');
         entry.className = 'portrait-subject';
@@ -120,10 +136,7 @@ function openPortraitStickerSheet() {
         text.append(input,font);
         const artwork = document.createElement('select');
         artwork.dataset.artwork = '';
-        artwork.add(new Option('Automatic — different ready-made designs','auto'));
-        artwork.add(new Option('Generate AI artwork for this subject','ai'));
-        for (const design of portraitDesigns) artwork.add(new Option(design.name,String(design.id)));
-        if (portraitDesigns.some(design => design.id === row.d)) artwork.value = String(row.d);
+        artworkOptions(artwork,String(row.d));
         const topicGroup = document.createElement('div');
         topicGroup.className = 'portrait-ai-topic';
         const encodingLabel = document.createElement('label');
@@ -184,6 +197,10 @@ function openPortraitStickerSheet() {
     const sameStudent = rows.filter(row => row.s?.trim() && ['n','c','sc'].every(key => row[key] === first[key]));
     for (const row of sameStudent.slice(0,maxSubjects)) addSubject(row);
     while (subjects.length < 3) addSubject();
+    format.onchange = () => {
+        for (const {artwork} of subjects) artworkOptions(artwork,artwork.value);
+        refresh();
+    };
     add.onclick = () => addSubject().focus();
     function chooseAll(choice) {
         for (const entry of subjects) entry.artwork.value = choice;
@@ -201,12 +218,12 @@ function openPortraitStickerSheet() {
         if (!value) refresh();
     }
 
-    async function saveAI(items) {
+    async function saveAI(items,orientation) {
         if (!items.length) return;
         const payload = items.map(item => ({
-            name: item.topic.slice(0,48) + ' · Portrait ' + item.number,
+            name: item.topic.slice(0,48) + (orientation==='portrait'?' · Portrait ':' · Landscape ') + item.number,
             product: 'name_sticker',
-            config: generatedPortraitStickerConfig(item.art.dataUrl),
+            config: (orientation==='portrait'?generatedPortraitStickerConfig:generatedLandscapeStickerConfig)(item.art.dataUrl),
             is_public: false,
             owner: me.id
         }));
@@ -225,6 +242,7 @@ function openPortraitStickerSheet() {
         const student = Object.fromEntries(details.map(({key,input}) => [key,input.value.trim()]));
         const sharedFonts = Object.fromEntries(details.map(({key,font}) => [key,font.value]));
         const style = theme.value.trim();
+        const orientation = format.value;
         const items = subjects.map(entry => {
             const subject = entry.input.value.trim();
             return {entry,subject,choice:entry.artwork.value,font:entry.font.value,
@@ -242,12 +260,12 @@ function openPortraitStickerSheet() {
             return;
         }
         const reserved = new Set(items.filter(item => !['auto','ai'].includes(item.choice)).map(item => Number(item.choice)));
-        const available = builtins.filter(design => !reserved.has(design.id));
+        const available = availableDesigns().filter(design => design.builtin && !reserved.has(design.id));
         for (const [index,item] of items.entries()) {
             item.number = index + 1;
             if (item.choice === 'ai') {
                 const cached = generated.get(item.entry);
-                if (cached?.topic === item.topic && cached.style === style) item.art = cached.art;
+                if (cached?.topic === item.topic && cached.style === style && cached.orientation === orientation) item.art = cached.art;
             } else {
                 item.id = item.choice === 'auto' ? available.shift()?.id : Number(item.choice);
             }
@@ -259,24 +277,25 @@ function openPortraitStickerSheet() {
         setBusy(true);
         try {
             if ((rows.length > 1 || rows.some(row => row.d !== -1 || ['n','c','s','sc'].some(key => row[key]?.trim()) || row.extra?.length)) &&
-                !await nsConfirm('Replace the current sticker rows with this portrait sheet? You can use Undo in the editor.')) return;
+                !await nsConfirm('Replace the current sticker rows with this subject sheet? You can use Undo in the editor.')) return;
 
             const pending = items.filter(item => item.choice === 'ai' && !item.art);
             if (pending.length) {
                 status.textContent = `Generating ${pending.length} subject ${pending.length===1?'design':'designs'} in one request…`;
-                const artwork = await nsSuiteArt.generatePortraitSheet(pending.map(item => item.topic),style);
+                const artwork = await nsSuiteArt.generateSubjectSheet(pending.map(item => item.topic),style,orientation);
                 for (const [index,item] of pending.entries()) {
                     item.art = artwork[index];
-                    generated.set(item.entry,{topic:item.topic,style,art:item.art});
+                    generated.set(item.entry,{topic:item.topic,style,orientation,art:item.art});
                 }
             }
-            await saveAI(items.filter(item => item.choice === 'ai'));
+            await saveAI(items.filter(item => item.choice === 'ai'),orientation);
 
             window.dispatchEvent(new Event('ns-edit-completed'));
             const state = nsStudioProjectState.snapshot('name_sticker');
             state.rows = items.map(item => ({...student,s:item.subject,d:item.id,q:1,
                 style:{lineFonts:{...sharedFonts,s:item.font}}}));
-            Object.assign(state.controls,{paper:'210,297',ori:'Portrait',sw:'60',sh:'75',mg:'8',gp:'3',fp:false});
+            const [sw,sh] = orientation==='portrait'?['60','75']:['90','45'];
+            Object.assign(state.controls,{paper:'210,297',ori:'Portrait',sw,sh,mg:'8',gp:'3',fp:false,ratioLock:true});
             nsStudioProjectState.restore('name_sticker',state,true);
             window.dispatchEvent(new Event('ns-edit-completed'));
             dialog.close();

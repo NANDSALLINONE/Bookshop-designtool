@@ -9,7 +9,7 @@ const nsIllustratedStickerTemplates = [
 ].map(([id,name,art,subject,student,school,grade]) => {
     const box = ([x,y,w,h],size,format) => ({x,y,w,h,size,format});
     return {id,name,product:'name_sticker',builtin:true,is_public:true,config:{
-        category:'Illustrated School Labels',bg:'sticker-art/'+art+'.webp',aspect:2,bw:0,al:'center',
+        category:'Illustrated School Labels',bg:'sticker-art/'+art+'.webp',aspect:2,defaultSize:[90,45],bw:0,al:'center',
         fieldLayout:{s:box(subject,16,{bold:true}),n:box(student,16),sc:box(school,11),c:box(grade,11,{bold:true})}
     }};
 });
@@ -50,6 +50,18 @@ function generatedPortraitStickerConfig(bg) {
     Object.assign(config.fieldLayout.c,{y:77,h:9});
     Object.assign(config.fieldLayout.sc,{y:77,h:9.5});
     return config;
+}
+
+function generatedLandscapeStickerConfig(bg) {
+    return {
+        category:'Landscape School Labels',bg,aspect:2,defaultSize:[90,45],bw:0,al:'center',
+        fieldLayout:{
+            n:{x:4,y:7,w:45,h:27,size:16,format:{bold:true}},
+            c:{x:4,y:36,w:45,h:12,size:10},
+            sc:{x:4,y:50,w:45,h:21,size:11},
+            s:{x:6,y:75,w:41,h:17,size:15,format:{bold:true}},
+        }
+    };
 }
 
 nsIllustratedStickerTemplates.push(...[
