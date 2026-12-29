@@ -170,6 +170,11 @@ function fontStack(family, schoolLabel = false) {
     const fallbacks = localFonts + '"Noto Sans Sinhala", "Iskoola Pota", "Nirmala UI", "Sinhala Sangam MN", sans-serif';
     return family ? `${JSON.stringify(family)}, ${fallbacks}` : fallbacks;
 }
+function fontMetadata(font) {
+    let params = new URLSearchParams();
+    try { params = new URLSearchParams(new URL(font.url).hash.slice(1)); } catch {}
+    return {name:font.name,kind:font.kind,language:params.get('language'),english:params.get('english'),format:params.get('format')};
+}
 function fontChoices() {
     const choices = new Map(BASE);
     for (const font of fonts) choices.set(font.name,font.kind);
@@ -185,9 +190,18 @@ function selectFontValue(select,value) {
         select.add(option);
     }
     select.value = value;
+    window.nsFontPicker?.refresh();
 }
 function populateFontMenus() {
     const options = fontChoices();
+    const cvFont = $('cvfont');
+    if (cvFont) {
+        const selected = cvFont.value;
+        const cvOptions = new Map([['Noto Sans Tamil','Noto Sans Tamil'],...options]);
+        cvFont.replaceChildren(...Array.from(cvOptions,([value,label])=>new Option(label,value)));
+        if (selected) selectFontValue(cvFont,selected);
+    }
+    window.nsFontPicker?.setCatalog([...BASE.map(([name,kind])=>({name,kind})),...fonts.map(fontMetadata)]);
     for (const select of document.querySelectorAll('.fs')) {
         const value = select.value || BASE[0][0];
         select.replaceChildren(...options.map(([name,label])=>new Option(label,name)));
@@ -787,7 +801,9 @@ function renderFonts() {
         row.style.fontFamily = fontStack(font.name);
         row.append(document.createTextNode(font.name + ' '));
         const status = document.createElement('small');
-        status.textContent = '(' + font.kind + (fontLoadErrors.has(font.name) ? ' · uploaded file unavailable' : '') + ') ';
+        const meta = fontMetadata(font);
+        status.style.fontFamily = 'system-ui, sans-serif';
+        status.textContent = '(' + [meta.english && meta.english !== font.name ? meta.english : '',meta.format,meta.language || font.kind].filter(Boolean).join(' · ') + (fontLoadErrors.has(font.name) ? ' · uploaded file unavailable' : '') + ') ';
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.textContent = 'Delete';
@@ -798,26 +814,6 @@ function renderFonts() {
 }
 async function delD(id) { await sb.from('designs').update({ active: false }).eq('id', id); loadAll(); }
 async function delF(id) { await sb.from('fonts').delete().eq('id', id); loadAll(); }
-async function saveF() {
-    const f = $('ff').files?.[0], n = $('fn').value;
-    if (!f || !n) {
-        nsNotify('Name and file needed');
-        return;
-    }
-    const path = Date.now() + '_' + f.name.replace(/[^\w.]/g, '_');
-    const u = await sb.storage.from('fonts').upload(path, f);
-    if (u.error) {
-        nsNotify(u.error.message);
-        return;
-    }
-    const url = sb.storage.from('fonts').getPublicUrl(path).data.publicUrl;
-    const { error } = await sb.from('fonts').insert({ name: n, kind: $('fk').value, url });
-    if (error) {
-        nsNotify(error.message);
-        return;
-    }
-    loadAll();
-}
 /* ---------- users (admin) ---------- */
 async function loadUsers() {
     const { data, error } = await sb.from('profiles').select('*').order('email');
@@ -1942,7 +1938,10 @@ function nsLayoutEditor() {
   caption.id=host.id+'-field-'+host.children.length;
   const e=document.createElement(type==='select'?'select':'input');
   e.setAttribute('aria-labelledby',caption.id);
-  if(type==='select')for(const [v,t] of opts)e.add(new Option(t,v));
+  if(type==='select') {
+   if (/font/i.test(label)) e.dataset.fontPicker = '';
+   for(const [v,t] of opts)e.add(new Option(t,v));
+  }
   else e.type=type;
   if(type==='checkbox')e.checked=!!value;else e.value=value;
   e.onchange=()=>{

@@ -1018,7 +1018,10 @@ window.nsFreeDesign = (() => {
                 const available=new Map([['Arial','Arial'],['Georgia','Georgia'],['Nirmala UI','Nirmala UI'],
                     ['Noto Sans Sinhala','Noto Sans Sinhala'],['Noto Sans Tamil','Noto Sans Tamil'],...fontChoices()]);
                 if(!available.has(current.font))available.set(current.font,current.font);
-                field(inspector,'Font',select([...available],current.font),font=>edit({font}));
+                const fontPicker = select([...available],current.font);
+                fontPicker.dataset.fontPicker = '';
+                fontPicker.setAttribute('aria-label','Layer font');
+                field(inspector,'Font',fontPicker,font=>edit({font}));
                 field(inspector,'Text size (px)',input('number',current.fontSize,8,1000),fontSize=>edit({fontSize:value(fontSize,8,1000,current.fontSize)}));
                 field(inspector,'Bold',input('checkbox',current.bold),bold=>edit({bold}));
                 field(inspector,'Italic',input('checkbox',current.italic),italic=>edit({italic}));

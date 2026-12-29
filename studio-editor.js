@@ -201,6 +201,8 @@ function enhanceStudioEditor(editor, {element, button, capture}) {
         encoding.add(new Option('Legacy Sinhala', 'legacy'));
         encoding.value = initialEncoding;
         const font = element('select');
+        font.dataset.fontPicker = '';
+        font.setAttribute('aria-label','Font for this line');
         const multiline = Boolean(designs.find(design => design.id === row.d)?.config?.fieldLayout) ||
             (key === 'sc' && !!schoolLabelSettings(row));
         const value = element(multiline ? 'textarea' : 'input');

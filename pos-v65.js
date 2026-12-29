@@ -624,14 +624,14 @@ const lastView={};
 const resumeKey='ns-suite-resume:';
 let paperFrame,paperRoute;
 function paperStudioFonts() {
- return fonts.filter(font=>!fontLoadErrors.has(font.name)).map(({name})=>({
-  name,face:[...document.fonts].find(face=>face.status==='loaded'&&face.family.replace(/^["']|["']$/g,'')===name)
+ return fonts.filter(font=>!fontLoadErrors.has(font.name)).map(font=>({
+  ...fontMetadata(font),face:[...document.fonts].find(face=>face.status==='loaded'&&face.family.replace(/^["']|["']$/g,'')===font.name)
  }));
 }
 function openPaperStudio(view) {
  paperRoute=view;
  if(!paperFrame) {
-  const source=new URL('Paper-Studio.html?v=exam-paper-tools1',location.href);
+  const source=new URL('Paper-Studio.html?v=paper-word1',location.href);
   const status=node('p','Loading Paper Studio…');
   status.setAttribute('role','status');
   const fallback=node('a','Open Paper Studio directly');
