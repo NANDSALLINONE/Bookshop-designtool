@@ -47,7 +47,8 @@ function openPortraitStickerSheet() {
     const generated = new WeakMap();
     const subjects = [];
     const fontOptions = fontChoices();
-    const legacyFonts = new Set(fonts.filter(font => font.kind === 'legacy').map(font => font.name));
+    const legacyFonts = new Map(fonts.filter(font => font.kind === 'legacy').map(font => [font.name,font]));
+    const selectedEncodings = new Map();
     let allFont = '';
     let busy = false;
 
@@ -84,15 +85,21 @@ function openPortraitStickerSheet() {
     };
 
     function refresh() {
-        for (const [index, {input,font,artwork,remove,aiTopic,topicLabel}] of subjects.entries()) {
+        for (const [index, subject] of subjects.entries()) {
+            const {input,font,artwork,remove,aiTopic,encoding,encodingLabel,topicGroup} = subject;
             const number = index + 1;
             input.setAttribute('aria-label','Subject ' + number);
             font.setAttribute('aria-label','Font for subject ' + number);
             artwork.setAttribute('aria-label','Artwork for subject ' + number);
             remove.setAttribute('aria-label','Remove subject ' + number);
             aiTopic.setAttribute('aria-label','Subject for AI artwork ' + number + ' (English or Sinhala Unicode)');
+            encoding.setAttribute('aria-label','Legacy encoding for subject ' + number);
             const legacyAI = artwork.value === 'ai' && legacyFonts.has(font.value) && Boolean(input.value.trim());
-            topicLabel.hidden = !legacyAI;
+            topicGroup.hidden = !legacyAI;
+            encodingLabel.hidden = Boolean(nsSinhalaLegacy.encodingFor(legacyFonts.get(font.value)));
+            if (legacyAI && !subject.topicEdited) {
+                aiTopic.value = nsSinhalaLegacy.toUnicode(input.value.trim(),encoding.value);
+            }
             aiTopic.required = legacyAI;
         }
         add.disabled = subjects.length === maxSubjects;
@@ -117,16 +124,25 @@ function openPortraitStickerSheet() {
         artwork.add(new Option('Generate AI artwork for this subject','ai'));
         for (const design of portraitDesigns) artwork.add(new Option(design.name,String(design.id)));
         if (portraitDesigns.some(design => design.id === row.d)) artwork.value = String(row.d);
+        const topicGroup = document.createElement('div');
+        topicGroup.className = 'portrait-ai-topic';
+        const encodingLabel = document.createElement('label');
+        encodingLabel.textContent = 'Legacy encoding for AI';
+        const encoding = document.createElement('select');
+        encoding.add(new Option('Choose the font encoding…',''));
+        for (const [key,label] of nsSinhalaLegacy.options) encoding.add(new Option(label,key));
+        encodingLabel.append(encoding);
         const topicLabel = document.createElement('label');
-        topicLabel.className = 'portrait-ai-topic';
         topicLabel.textContent = 'Subject for AI artwork (English or Sinhala Unicode)';
         const aiTopic = document.createElement('input');
         aiTopic.maxLength = 80;
+        aiTopic.placeholder = 'Auto-filled from supported legacy fonts';
         topicLabel.append(aiTopic);
+        topicGroup.append(encodingLabel,topicLabel);
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.textContent = 'Remove';
-        const subject = {input,font,artwork,remove,aiTopic,topicLabel};
+        const subject = {input,font,artwork,remove,aiTopic,encoding,encodingLabel,topicGroup,topicEdited:false};
         remove.onclick = () => {
             entry.remove();
             subjects.splice(subjects.indexOf(subject),1);
@@ -137,9 +153,28 @@ function openPortraitStickerSheet() {
             }
         };
         artwork.onchange = refresh;
-        font.addEventListener('change',refresh);
-        input.addEventListener('input',refresh);
-        entry.append(text,artwork,remove,topicLabel);
+        function resetTopic() {
+            subject.topicEdited = false;
+            refresh();
+        }
+        const fontEncoding = () => nsSinhalaLegacy.encodingFor(legacyFonts.get(font.value)) ||
+            selectedEncodings.get(font.value) || '';
+        encoding.value = fontEncoding();
+        font.addEventListener('change',() => {
+            encoding.value = fontEncoding();
+            resetTopic();
+        });
+        encoding.onchange = () => {
+            selectedEncodings.set(font.value,encoding.value);
+            for (const other of subjects) {
+                if (other.font.value !== font.value) continue;
+                other.encoding.value = encoding.value;
+            }
+            resetTopic();
+        };
+        input.addEventListener('input',resetTopic);
+        aiTopic.addEventListener('input',() => {subject.topicEdited = Boolean(aiTopic.value);});
+        entry.append(text,artwork,remove,topicGroup);
         subjects.push(subject);
         list.append(entry);
         refresh();
@@ -193,16 +228,16 @@ function openPortraitStickerSheet() {
         const items = subjects.map(entry => {
             const subject = entry.input.value.trim();
             return {entry,subject,choice:entry.artwork.value,font:entry.font.value,
-                topic:entry.topicLabel.hidden ? subject : entry.aiTopic.value.trim()};
+                topic:entry.topicGroup.hidden ? subject : entry.aiTopic.value.trim()};
         }).filter(item => item.subject);
         if (!student.n || !items.length) {
             status.textContent = student.n ? 'Enter at least one subject.' : 'Enter the student name.';
             (student.n ? subjects[0].input : form.elements.student).focus();
             return;
         }
-        const missingTopic = items.find(item => item.choice === 'ai' && !item.topic);
+        const missingTopic = items.find(item => item.choice === 'ai' && (!item.topic || item.topic.length > 80));
         if (missingTopic) {
-            status.textContent = 'Enter the AI subject name in English or Sinhala Unicode.';
+            status.textContent = 'Enter an AI subject name of up to 80 characters in English or Sinhala Unicode.';
             missingTopic.entry.aiTopic.focus();
             return;
         }
