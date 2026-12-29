@@ -13,11 +13,12 @@ function openPortraitStickerSheet() {
         <form>
             <h2 id="portrait-sheet-title">Portrait subject sheet</h2>
             <p>Enter student details once. Create up to nine different stickers on one A4 page.</p>
+            <label>Set font for all sticker text <select data-all-fonts aria-label="Set font for all sticker text"></select></label>
             <fieldset class="portrait-sheet-details">
                 <legend>Student details</legend>
-                <label>Name <input name="student" maxlength="160" required></label>
-                <label>Grade <input name="grade" maxlength="80"></label>
-                <label>School <textarea name="school" maxlength="160" rows="2"></textarea></label>
+                <div data-field="n"><label>Name <input name="student" maxlength="160" required></label></div>
+                <div data-field="c"><label>Grade <input name="grade" maxlength="80"></label></div>
+                <div data-field="sc"><label>School <textarea name="school" maxlength="160" rows="2"></textarea></label></div>
             </fieldset>
             <fieldset>
                 <legend>Subjects and artwork</legend>
@@ -44,19 +45,59 @@ function openPortraitStickerSheet() {
     const status = dialog.querySelector('[role=status]');
     const theme = form.elements.theme;
     const generated = new WeakMap();
-    const inputs = () => [...list.querySelectorAll('.portrait-subject')];
+    const subjects = [];
+    const fontOptions = fontChoices();
+    const legacyFonts = new Set(fonts.filter(font => font.kind === 'legacy').map(font => font.name));
+    let allFont = '';
     let busy = false;
 
-    function refresh() {
-        const entries = inputs();
-        for (const [index, entry] of entries.entries()) {
-            entry.querySelector('input').setAttribute('aria-label','Subject ' + (index + 1));
-            entry.querySelector('select').setAttribute('aria-label','Artwork for subject ' + (index + 1));
-            entry.querySelector('button').setAttribute('aria-label','Remove subject ' + (index + 1));
+    function textFont(input, initial) {
+        const select = document.createElement('select');
+        select.dataset.textFont = '';
+        select.replaceChildren(...fontOptions.map(([name,label]) => new Option(label,name)));
+        selectFontValue(select,initial);
+        const apply = () => {input.style.fontFamily = fontStack(select.value,true);};
+        input.spellcheck = false;
+        select.addEventListener('change',apply);
+        apply();
+        return select;
+    }
+
+    const details = [['n','student','name'],['c','grade','grade'],['sc','school','school']].map(([key,name,label]) => {
+        const input = form.elements[name];
+        input.value = first[key] || '';
+        const font = textFont(input,stickerLineFont(first,key));
+        font.setAttribute('aria-label','Font for ' + label);
+        form.querySelector('[data-field="'+key+'"]').append(font);
+        return {key,input,font};
+    });
+    const fontAll = dialog.querySelector('[data-all-fonts]');
+    fontAll.replaceChildren(new Option('Choose a font…',''),...fontOptions.map(([name,label]) => new Option(label,name)));
+    fontAll.onchange = () => {
+        if (!fontAll.value) return;
+        allFont = fontAll.value;
+        for (const select of form.querySelectorAll('[data-text-font]')) {
+            select.value = allFont;
+            select.dispatchEvent(new Event('change'));
         }
-        add.disabled = entries.length === maxSubjects;
+        fontAll.value = '';
+    };
+
+    function refresh() {
+        for (const [index, {input,font,artwork,remove,aiTopic,topicLabel}] of subjects.entries()) {
+            const number = index + 1;
+            input.setAttribute('aria-label','Subject ' + number);
+            font.setAttribute('aria-label','Font for subject ' + number);
+            artwork.setAttribute('aria-label','Artwork for subject ' + number);
+            remove.setAttribute('aria-label','Remove subject ' + number);
+            aiTopic.setAttribute('aria-label','Subject for AI artwork ' + number + ' (English or Sinhala Unicode)');
+            const legacyAI = artwork.value === 'ai' && legacyFonts.has(font.value) && Boolean(input.value.trim());
+            topicLabel.hidden = !legacyAI;
+            aiTopic.required = legacyAI;
+        }
+        add.disabled = subjects.length === maxSubjects;
         dialog.querySelector('[data-theme]').hidden = dialog.querySelector('[data-ai-note]').hidden =
-            !entries.some(entry => entry.querySelector('select').value === 'ai');
+            !subjects.some(entry => entry.artwork.value === 'ai');
     }
 
     function addSubject(row = {}) {
@@ -66,38 +107,51 @@ function openPortraitStickerSheet() {
         input.placeholder = 'Subject';
         input.maxLength = 80;
         input.value = row.s || '';
-        const select = document.createElement('select');
-        select.add(new Option('Automatic — different ready-made designs','auto'));
-        select.add(new Option('Generate AI artwork for this subject','ai'));
-        for (const design of portraitDesigns) select.add(new Option(design.name,String(design.id)));
-        if (portraitDesigns.some(design => design.id === row.d)) select.value = String(row.d);
+        const font = textFont(input,allFont || stickerLineFont(row.s ? row : first,'s'));
+        const text = document.createElement('div');
+        text.className = 'portrait-subject-text';
+        text.append(input,font);
+        const artwork = document.createElement('select');
+        artwork.dataset.artwork = '';
+        artwork.add(new Option('Automatic — different ready-made designs','auto'));
+        artwork.add(new Option('Generate AI artwork for this subject','ai'));
+        for (const design of portraitDesigns) artwork.add(new Option(design.name,String(design.id)));
+        if (portraitDesigns.some(design => design.id === row.d)) artwork.value = String(row.d);
+        const topicLabel = document.createElement('label');
+        topicLabel.className = 'portrait-ai-topic';
+        topicLabel.textContent = 'Subject for AI artwork (English or Sinhala Unicode)';
+        const aiTopic = document.createElement('input');
+        aiTopic.maxLength = 80;
+        topicLabel.append(aiTopic);
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.textContent = 'Remove';
+        const subject = {input,font,artwork,remove,aiTopic,topicLabel};
         remove.onclick = () => {
             entry.remove();
-            if (!inputs().length) addSubject().focus();
+            subjects.splice(subjects.indexOf(subject),1);
+            if (!subjects.length) addSubject().focus();
             else {
                 refresh();
-                list.lastElementChild.querySelector('input').focus();
+                subjects.at(-1).input.focus();
             }
         };
-        select.onchange = refresh;
-        entry.append(input,select,remove);
+        artwork.onchange = refresh;
+        font.addEventListener('change',refresh);
+        input.addEventListener('input',refresh);
+        entry.append(text,artwork,remove,topicLabel);
+        subjects.push(subject);
         list.append(entry);
         refresh();
         return input;
     }
 
-    form.elements.student.value = first.n || '';
-    form.elements.grade.value = first.c || '';
-    form.elements.school.value = first.sc || '';
     const sameStudent = rows.filter(row => row.s?.trim() && ['n','c','sc'].every(key => row[key] === first[key]));
     for (const row of sameStudent.slice(0,maxSubjects)) addSubject(row);
-    while (inputs().length < 3) addSubject();
+    while (subjects.length < 3) addSubject();
     add.onclick = () => addSubject().focus();
     function chooseAll(choice) {
-        for (const entry of inputs()) entry.querySelector('select').value = choice;
+        for (const entry of subjects) entry.artwork.value = choice;
         refresh();
     }
     dialog.querySelector('[data-all-ai]').onclick = () => chooseAll('ai');
@@ -108,14 +162,14 @@ function openPortraitStickerSheet() {
 
     function setBusy(value) {
         busy = value;
-        for (const control of form.querySelectorAll('button,input,select')) control.disabled = value;
+        for (const control of form.querySelectorAll('button,input,select,textarea')) control.disabled = value;
         if (!value) refresh();
     }
 
     async function saveAI(items) {
         if (!items.length) return;
         const payload = items.map(item => ({
-            name: item.subject.slice(0,48) + ' · Portrait ' + item.number,
+            name: item.topic.slice(0,48) + ' · Portrait ' + item.number,
             product: 'name_sticker',
             config: generatedPortraitStickerConfig(item.art.dataUrl),
             is_public: false,
@@ -133,16 +187,23 @@ function openPortraitStickerSheet() {
     form.onsubmit = async event => {
         event.preventDefault();
         if (busy) return;
-        const student = form.elements.student.value.trim();
-        const grade = form.elements.grade.value.trim();
-        const school = form.elements.school.value.trim();
+        const student = Object.fromEntries(details.map(({key,input}) => [key,input.value.trim()]));
+        const sharedFonts = Object.fromEntries(details.map(({key,font}) => [key,font.value]));
         const style = theme.value.trim();
-        const items = inputs().map(entry => ({
-            entry, subject: entry.querySelector('input').value.trim(), choice: entry.querySelector('select').value
-        })).filter(item => item.subject);
-        if (!student || !items.length) {
-            status.textContent = student ? 'Enter at least one subject.' : 'Enter the student name.';
-            (student ? inputs()[0].querySelector('input') : form.elements.student).focus();
+        const items = subjects.map(entry => {
+            const subject = entry.input.value.trim();
+            return {entry,subject,choice:entry.artwork.value,font:entry.font.value,
+                topic:entry.topicLabel.hidden ? subject : entry.aiTopic.value.trim()};
+        }).filter(item => item.subject);
+        if (!student.n || !items.length) {
+            status.textContent = student.n ? 'Enter at least one subject.' : 'Enter the student name.';
+            (student.n ? subjects[0].input : form.elements.student).focus();
+            return;
+        }
+        const missingTopic = items.find(item => item.choice === 'ai' && !item.topic);
+        if (missingTopic) {
+            status.textContent = 'Enter the AI subject name in English or Sinhala Unicode.';
+            missingTopic.entry.aiTopic.focus();
             return;
         }
         const reserved = new Set(items.filter(item => !['auto','ai'].includes(item.choice)).map(item => Number(item.choice)));
@@ -151,7 +212,7 @@ function openPortraitStickerSheet() {
             item.number = index + 1;
             if (item.choice === 'ai') {
                 const cached = generated.get(item.entry);
-                if (cached?.subject === item.subject && cached.style === style) item.art = cached.art;
+                if (cached?.topic === item.topic && cached.style === style) item.art = cached.art;
             } else {
                 item.id = item.choice === 'auto' ? available.shift()?.id : Number(item.choice);
             }
@@ -168,17 +229,18 @@ function openPortraitStickerSheet() {
             const pending = items.filter(item => item.choice === 'ai' && !item.art);
             if (pending.length) {
                 status.textContent = `Generating ${pending.length} subject ${pending.length===1?'design':'designs'} in one request…`;
-                const artwork = await nsSuiteArt.generatePortraitSheet(pending.map(item => item.subject),style);
+                const artwork = await nsSuiteArt.generatePortraitSheet(pending.map(item => item.topic),style);
                 for (const [index,item] of pending.entries()) {
                     item.art = artwork[index];
-                    generated.set(item.entry,{subject:item.subject,style,art:item.art});
+                    generated.set(item.entry,{topic:item.topic,style,art:item.art});
                 }
             }
             await saveAI(items.filter(item => item.choice === 'ai'));
 
             window.dispatchEvent(new Event('ns-edit-completed'));
             const state = nsStudioProjectState.snapshot('name_sticker');
-            state.rows = items.map(item => ({n:student,c:grade,sc:school,s:item.subject,d:item.id,q:1}));
+            state.rows = items.map(item => ({...student,s:item.subject,d:item.id,q:1,
+                style:{lineFonts:{...sharedFonts,s:item.font}}}));
             Object.assign(state.controls,{paper:'210,297',ori:'Portrait',sw:'60',sh:'75',mg:'8',gp:'3',fp:false});
             nsStudioProjectState.restore('name_sticker',state,true);
             window.dispatchEvent(new Event('ns-edit-completed'));
